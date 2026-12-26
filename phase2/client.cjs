@@ -1,0 +1,203 @@
+'use strict';
+const {openStore}=require('./store.cjs');
+const sleep=require('node:timers/promises').setTimeout;
+const active=new Set(['pending','sending','sent']);
+const fs=require('node:fs'), path=require('node:path');
+const arity={status:0,projects:0,'pair-plan':[1,2],alias:4,inspect:0,quota:0,configure:1,location:[3,4],create:[2,3],bind:3,verify:3,
+  wake:[1,2],'ds-status':0,'ds-projects':0,'ds-pair':[3,4],'ds-ask':[2,3],'ds-follow':[3,4],'ds-inspect':[1,2],'ds-present':[1],
+  auto:[0,1],decide:1,'auto-consult':2,'auto-test':5,agenda:[1,2],consult:[2,3],review:2,probe:[2,3],finish:1,discussion:[0,1],report:[0,1],
+  ask:1,send:1,follow:2,replace:2,approve:1,wait:1,read:1,collect:1,late:1,cancel:1,'test-plan':1,test:4,'cli-plan':[4,5],'cli-test':[7,8],'selfcheck-plan':0,selfcheck:3};
+const requireOk=(ok,code)=>{if(!ok)throw Object.assign(Error(code),{code});};
+const decode=x=>x.startsWith('uri:')?decodeURIComponent(x.slice(4)):x;
+function localStamp(n){
+  return n?new Date(n).toLocaleString('zh-CN',{hour12:false}):null;
+}
+function detail(q){
+  for(const v of [q.google,q.codex,q.googleOther]){
+    if(!v)continue;
+    for(const w of Object.values(v.windows)){
+      w.resetLocal=localStamp(w.reset);
+      if(Number.isFinite(w.seconds)){
+        const minutes=Math.ceil(w.seconds/60);
+        w.remainingTime=Math.floor(minutes/1440)+'天'+Math.floor(minutes%1440/60)+'小时'+minutes%60+'分';
+      }
+    }
+  }
+  q.checkedLocal=localStamp(q.checked);
+  return q;
+}
+async function main(){
+  const [op,...args]=process.argv.slice(2), [arg,second,third,fourth]=args;
+  const source=process.env.CODEX_THREAD_ID;
+  requireOk(Object.hasOwn(arity,op)&&[arity[op]].flat().includes(args.length),'invalid-arguments');
+  const config=require('./pair.json');
+  requireOk(path.isAbsolute(config.project),'invalid-install');
+  const helper=(base=process.cwd(),options)=>require('./harness.cjs').link(config,base,source,options);
+  if(op==='wake'){
+    requireOk(second===undefined||['on','off','status'].includes(second),'invalid-arguments');
+    const peer=helper(config.project);
+    try{return peer.wake(arg,['on','off'].includes(second)?second==='on':undefined);}
+    finally{peer.close();}
+  }
+  const store=openStore(config,Date.now,op==='auto'?config.project:process.cwd());
+  try{
+    if(op==='auto'){
+      requireOk(arg===undefined||['on','off','status'].includes(arg),'invalid-arguments');
+      const p=arg==='on'||arg==='off'?store.meter.configure({autoDelegate:arg==='on'}):store.meter.settings();
+      return {autoDelegate:p.autoDelegate,scope:'local-user',requiresPairing:true};
+    }
+    if(op.startsWith('ds-')){
+      const peer=helper(process.cwd(),{settings:store.meter.settings,
+        persistent:()=>require('./readers.cjs').persistent(config,source,process.cwd())});
+      try{
+        if(op==='ds-status')return peer.status();
+        if(op==='ds-projects')return peer.projects();
+        const optional=args[arity[op][0]];
+        requireOk(optional===undefined||optional==='--once','invalid-arguments');
+        if(op==='ds-present')return await peer.present(arg);
+        if(op==='ds-inspect')return await peer.inspect(arg,!!optional);
+        if(op==='ds-pair')return await peer.pair(arg==='--approved',second,decode(third),!!optional);
+        const follow=op==='ds-follow';
+        return await peer.ask(arg,decode(follow?third:second),follow?second:undefined,!!optional);
+      }finally{peer.close();}
+    }
+    const current=store.status(source);
+    function report(result){
+      if(result.online&&result.quota)result.quota.planChange=store.meter.takePlanChange();
+      return result;
+    }
+    if(op==='status')return current;
+    if(op==='projects')return store.projects(source);
+    if(op==='decide')return store.decide(source,arg);
+    if(op==='auto-test'){
+      requireOk(arg==='--reviewed'&&second===current.threadKey,'review-required');
+      let files;
+      try{files=JSON.parse(decode(args[4]));}catch{requireOk(false,'invalid-test');}
+      return store.autoTest(source,files,second,third,fourth);
+    }
+    const payload=()=>{
+      try{return JSON.parse(decode(second));}catch{requireOk(false,'invalid-summary');}
+    };
+    if(op==='agenda'){
+      requireOk(second===undefined||/^[1-9][0-9]*$/.test(second),'invalid-round-limit');
+      return store.agenda(source,arg,second===undefined?undefined:Number(second));
+    }
+    if(op==='review')return store.review(source,arg,payload());
+    if(op==='finish')return store.finish(source,arg);
+    if(op==='discussion'||op==='report'){
+      const d=store.discussion(source,arg);
+      return op==='report'?{chain:d.chain,markdown:require('./discussion.cjs').markdown(d)}:d;
+    }
+    if(op==='pair-plan')return store.pairPlan(source,arg,second==null?null:decode(second));
+    if(op==='alias')return store.setAlias(source,third,decode(fourth),arg==='--approved',second);
+    if(op==='selfcheck-plan'||op==='selfcheck'){
+      const files=require('./assignment.cjs').builtinFiles;
+      if(op==='selfcheck-plan')return store.planTest(source,files,'selfcheck');
+      requireOk(arg==='--approved'&&second===current.threadKey,'thread-approval-required');
+      return store.assignTest(source,files,second,third,true,'selfcheck');
+    }
+    if(op==='cli-plan'||op==='cli-test'){
+      const sending=op==='cli-test';
+      if(sending)requireOk(arg==='--approved'&&second===current.threadKey,'thread-approval-required');
+      const [id,target,count,raw,title]=args.slice(sending?3:0);
+      requireOk(/^[1-9][0-9]{0,7}$/.test(count),'invalid-test-count');
+      let files;
+      try{files=JSON.parse(decode(raw));}catch{requireOk(false,'invalid-test');}
+      const candidate={id,target,expected:Number(count),alias:title===undefined?undefined:decode(title)};
+      if(!sending)return store.planTest(source,files,'project',candidate);
+      return store.assignTest(source,files,second,third,true,'project',candidate);
+    }
+    if(op==='test-plan'||op==='test'){
+      let files;
+      try{files=JSON.parse(decode(op==='test'?fourth:arg));}catch{requireOk(false,'invalid-test');}
+      if(op==='test-plan')return store.planTest(source,files);
+      requireOk(arg==='--approved'&&second===current.threadKey,'thread-approval-required');
+      return store.assignTest(source,files,second,third,true);
+    }
+    if(op==='inspect'){
+      const key=store.inspect(source);
+      for(;;){
+        const info=store.inspection(source,key);
+        if(!['pending','checking'].includes(info.state))return info;
+        await sleep(400);
+      }
+    }
+    if(op==='configure'){
+      let p;
+      try{p=JSON.parse(decode(arg));}catch{requireOk(false,'invalid-policy');}
+      return store.meter.configure(p);
+    }
+    if(op==='quota'){
+      const token=store.online()?store.meter.request():null;
+      const deadline=Date.now()+30000;
+      let result=store.meter.view();
+      while(token&&result.done<token&&Date.now()<deadline){
+        await sleep(500);result=store.meter.view();
+      }
+      const online=store.online(),refreshed=online&&!!token&&result.done>=token;
+      const estimates=refreshed&&!result.google.missing.length?store.estimates():null;
+      const response={online,refreshed,quota:result,estimates};
+      return refreshed?report(response):response;
+    }
+    if(op==='location'){
+      requireOk(arg==='--approved'&&second===current.projectKey,'project-approval-required');
+      return store.location(source,third,fourth===undefined?null:decode(fourth),true);
+    }
+    if(op==='create'||op==='bind'||op==='verify'){
+      requireOk(arg==='--approved'&&second===current.threadKey,'thread-approval-required');
+      if(op==='create')return store.createProject(source,true,third===undefined?null:decode(third),second);
+      requireOk(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(third),'invalid-target');
+      if(op==='verify')return store.verify(source,third,true,second);
+      const dir=path.join(store.brain,third);
+      requireOk(fs.lstatSync(dir,{throwIfNoEntry:false})?.isDirectory(),'target-not-found');
+      return store.bind(source,third,true,second);
+    }
+    if(op==='collect')return report(store.collect(source,arg));
+    if(['cancel','late','approve'].includes(op))return store[op](source,arg);
+    if(op==='send'){
+      // A background answer may arrive later, but never hide a low/unknown
+      // balance or refused dispatch behind an optimistic "queued" response.
+      let state=store.submit(source,decode(arg),true);
+      const until=Date.now()+77000;
+      while(['pending','sending'].includes(state.status)&&state.online&&Date.now()<until){
+        await sleep(350);
+        state=store.read(source,state.id);
+      }
+      return report(state);
+    }
+    if(op==='consult'||op==='probe'){
+      requireOk(third===undefined||third==='--once','invalid-arguments');
+      if(!current.online){
+        const peer=helper();
+        try{
+          const {fallback,resources}=require('./standby.cjs');
+          const t=resources(config,peer.wakeGrant('antigravity',third==='--once'));
+          return await fallback(store,source,op==='consult'?arg:current.threadKey,payload(),op==='probe'?arg:undefined,t);
+        }finally{peer.close();}
+      }
+    }
+    let result;
+    if(op==='auto-consult')result=store.autoConsult(source,arg,payload());
+    else if(op==='consult')result=store.consult(source,arg,payload());
+    else if(op==='probe')result=store.probe(source,arg,payload());
+    else if(op==='ask')result=store.submit(source,decode(arg));
+    else if(op==='follow'||op==='replace')result=store.submit(source,decode(second),false,{[op]:arg});
+    else result=store.read(source,arg);
+    if(op!=='read'){
+      const deadline=Date.now()+30000;
+      while((active.has(result.status)||result.postState==='waiting')&&Date.now()<deadline){
+        await sleep(750);
+        result=store.read(source,result.id);
+      }
+    }
+    return op==='read'?result:report(result);
+  }finally{store.close();}
+}
+main().then(r=>{
+  if(r.quota)detail(r.quota);
+  console.log(JSON.stringify(r));
+}).catch(e=>{
+  const code=/^[A-Za-z0-9_-]{1,50}$/.test(e.code||'')?e.code:'local-error';
+  console.error(JSON.stringify({error:code}));
+  process.exitCode=1;
+});

@@ -1,0 +1,146 @@
+'use strict';
+const fs=require('node:fs'), path=require('node:path'), {createHash}=require('node:crypto');
+const {execFile}=require('node:child_process');
+const windows=['5h','weekly'], groups=['gemini','3p'];
+const defaultPolicy=Object.freeze({
+  group:'gemini',notice5h:10,noticeWeek:10,warn5h:5,warnWeek:5,critical5h:1,criticalWeek:1,
+  lowAction:'ask',criticalAction:'codex',codex5h:'auto',codexWeekly:true,desktopAlert:true,xMonitor:false,pollSeconds:45,maxRounds:null,autoDelegate:false,timeoutMinutes:10,budgetPct:0
+});
+function policy(overrides={}){
+  const invalid=()=>{throw Object.assign(Error('invalid-policy'),{code:'invalid-policy'});};
+  if(!overrides||Array.isArray(overrides)||typeof overrides!=='object')invalid();
+  if(Object.keys(overrides).some(k=>!Object.hasOwn(defaultPolicy,k)))invalid();
+  const p={...defaultPolicy,...overrides};
+  if(!groups.includes(p.group)||!['ask','codex'].includes(p.lowAction)||!['ask','codex'].includes(p.criticalAction))invalid();
+  for(const k of ['notice5h','noticeWeek','warn5h','warnWeek','critical5h','criticalWeek','budgetPct']){
+    if(!Number.isFinite(p[k])||p[k]<0||p[k]>100)invalid();
+  }
+  if(p.critical5h>p.warn5h||p.criticalWeek>p.warnWeek||p.warn5h>p.notice5h||p.warnWeek>p.noticeWeek)invalid();
+  if(!['auto',true,false].includes(p.codex5h)||typeof p.codexWeekly!=='boolean'||typeof p.desktopAlert!=='boolean'||typeof p.xMonitor!=='boolean')invalid();
+  if(!Number.isInteger(p.pollSeconds)||p.pollSeconds<30||p.pollSeconds>300)invalid();
+  if((p.maxRounds!==null&&(!Number.isSafeInteger(p.maxRounds)||p.maxRounds<1))||typeof p.autoDelegate!=='boolean'||
+     !Number.isInteger(p.timeoutMinutes)||p.timeoutMinutes<1||p.timeoutMinutes>120)invalid();
+  return p;
+}
+function parse(raw,at=Date.now()){
+  if(raw?.command?.name!=='usage'||raw.num_turns!==0||!Array.isArray(raw.command.data?.groups))return null;
+  const r={at,gemini:{},'3p':{}};
+  const seen=new Set();
+  for(const g of raw.command.data.groups){
+    if(!Array.isArray(g?.buckets))continue;
+    for(const b of g.buckets){
+      const group=groups.find(key=>b?.id===key+'-'+b?.window);
+      if(!group||!windows.includes(b.window))continue;
+      if(seen.has(b.id))return null;
+      seen.add(b.id);
+      const f=b.remaining_fraction;
+      if(!Number.isFinite(f)||f<0||f>1)continue;
+      const reset=b.reset_time==null?null:Date.parse(b.reset_time);
+      if(reset!==null&&!Number.isFinite(reset))continue;
+      r[group][b.window]={fraction:f,reset};
+    }
+  }
+  return seen.size?r:null;
+}
+async function query(read){
+  try{return parse(JSON.parse(await read()));}catch{return null;}
+}
+const digest='23a63ac81eac53b55b62f41638b684a38c80a961a875999e71a14279e6e338582264a270c1fa09871006522839c3af8dd1e22a980f14e6e6728c90fced14bb2c';
+function cliExecutable(project){
+  const file=path.join(project,'work','agentlink-tools','agy.exe');
+  let fingerprint='';
+  return async()=>{
+    const st=fs.lstatSync(file);
+    if(!st.isFile()||st.nlink!==1||st.size!==335365632)throw Error('invalid-cli');
+    const mark=[st.ino,st.mtimeMs,st.ctimeMs].join('-');
+    if(mark!==fingerprint){
+      const hash=createHash('sha512');
+      for await(const bytes of fs.createReadStream(file))hash.update(bytes);
+      if(hash.digest('hex')!==digest)throw Error('invalid-cli');
+      fingerprint=mark;
+    }
+    // Only the pinned Google binary receives its normal Windows profile.
+    // Ignore model keys, parent agent identity and the Sidecar's credentials.
+    const keep=/^(SystemRoot|WINDIR|TEMP|TMP|Path|PATHEXT|ComSpec|USERPROFILE|USERNAME|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|SystemDrive|OS|PROCESSOR_ARCHITECTURE|HTTPS?_PROXY|NO_PROXY|ALL_PROXY)$/i;
+    const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>keep.test(k)));
+    return {exe:file,env};
+  };
+}
+function officialReader(project){
+  const verified=cliExecutable(project);
+  return async()=>{
+    const {exe:file,env}=await verified();
+    return new Promise((resolve,reject)=>{
+      const child=execFile(file,['usage','--json'],{env,cwd:path.dirname(file),shell:false,windowsHide:true,
+        timeout:22000,maxBuffer:524288,encoding:'utf8'},(e,out)=>e?reject(Error('quota-unavailable')):resolve(out));
+      child.stdin.on('error',()=>{});child.stdin.end();
+    });
+  };
+}
+function assess(sample,p=defaultPolicy,now=Date.now(),enabled=windows){
+  const view={group:p.group,checked:sample?.at??null,level:'normal',action:'allow',windows:{}};
+  const levels=['normal','notice','low','critical','empty'];
+  view.missing=[];
+  for(const w of windows){
+    const b=sample?.[p.group]?.[w];
+    const k=w==='5h'?'5h':'Week';
+    if(!b||!Number.isFinite(sample?.at)||sample.at>now||now-sample.at>90000||
+      (b.reset!==null&&b.reset<=now)||!Number.isFinite(b.fraction)||b.fraction<0||b.fraction>1){
+      view.windows[w]={pct:null,reset:null,seconds:null,level:'unknown'};if(enabled.includes(w))view.missing.push(w);continue;
+    }
+    const pct=b.fraction*100;
+    const level=pct===0?'empty':pct<=p['critical'+k]+0.00001?'critical':pct<=p['warn'+k]+0.00001?'low':pct<=p['notice'+k]+0.00001?'notice':'normal';
+    view.windows[w]={pct:Math.round(pct*100)/100,reset:b.reset,seconds:b.reset==null?null:Math.ceil((b.reset-now)/1000),level};
+    if(enabled.includes(w)&&levels.indexOf(level)>levels.indexOf(view.level))view.level=level;
+  }
+  if(view.missing.length&&view.level==='normal')view.level='unknown';
+  view.limits=enabled.filter(w=>view.windows[w].level===view.level&&view.level!=='normal');
+  view.action={notice:'allow',empty:'block',critical:p.criticalAction,low:p.lowAction,normal:'allow',unknown:'check'}[view.level];
+  if(view.missing.length&&view.action==='allow')view.action='check';
+  return view;
+}
+// These are account-level changes during a consultation, not per-call billing.
+function delta(before,after,group){
+  const d={};
+  if(!before||!after||after.at<before.at)return null;
+  for(const w of windows){
+    const a=before[group]?.[w],b=after[group]?.[w];
+    if(!a||!b||!a.reset||a.reset!==b.reset||after.at>=a.reset||a.fraction<b.fraction)return null;
+    d[w]=a.fraction-b.fraction;
+  }
+  return d;
+}
+function estimate(items,current,p,kind,now=Date.now()){
+  if(!current||assess(current,p,now).missing.length)return null;
+  const costs=items.filter(x=>x.kind===kind&&x.after?.at<=current.at&&current.at-x.after.at<7*86400000)
+    .map(x=>delta(x.before,x.after,p.group))
+    .filter(d=>d&&windows.every(w=>d[w]>0)).slice(0,20);
+  if(costs.length<3)return null;
+  const counts=costs.map(d=>Math.floor(Math.min(...windows.map(w=>current[p.group][w].fraction/d[w]))+1e-7));
+  return {kind,samples:counts.length,min:Math.min(...counts),max:Math.max(...counts),basis:'account-window-observation'};
+}
+function parseCodex(raw,at=Date.now()){
+  const all=raw?.rateLimitsByLimitId;
+  const data=all&&Object.keys(all).length?all.codex:raw?.rateLimits;
+  if(!data)return null;
+  const plan=typeof data.planType==='string'&&/^[a-zA-Z0-9_-]{1,32}$/.test(data.planType)?data.planType.toLowerCase():null;
+  const r={at,plan,codex:{}};
+  for(const b of [data.primary,data.secondary]){
+    const key=({300:'5h',10080:'weekly'})[b?.windowDurationMins];
+    if(!key||!windows.includes(key)||!Number.isFinite(b.usedPercent)||b.usedPercent<0||b.usedPercent>100)continue;
+    const reset=b.resetsAt==null?null:b.resetsAt*1000;
+    if(reset!==null&&!Number.isFinite(reset))continue;
+    r.codex[key]={fraction:(100-b.usedPercent)/100,reset};
+  }
+  return r;
+}
+function codexView(sample,p=defaultPolicy,now=Date.now(),lastPlan=null){
+  const plan=sample?.plan||'unknown';
+  const rulePlan=plan==='unknown'?lastPlan:plan;
+  const isPro=/^pro(?:max|lite|plus|[-_].*)?$/.test(rulePlan||'');
+  const five=p.codex5h==='auto'?!isPro:p.codex5h;
+  const enabled=windows.filter(w=>w==='5h'?five:p.codexWeekly);
+  const v=assess(sample,{...p,group:'codex'},now,enabled);
+  return {...v,plan,rulePlan,enabled,action:'inform'};
+}
+module.exports={cliExecutable,parseCodex,codexView,defaultPolicy,policy,parse,query,officialReader,assess,estimate,delta};

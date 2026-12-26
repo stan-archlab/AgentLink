@@ -1,0 +1,66 @@
+'use strict';
+const path=require('node:path');
+const {spawn}=require('node:child_process');
+const {createInterface}=require('node:readline');
+const {query,officialReader,parseCodex}=require('./quota.cjs');
+// One temporary stdio app-server per sample. Read only the originating
+// threads' metadata alongside usage. No resume, turns, prompts or changes.
+async function readCodex(config,sources=[]){
+  const keys=[...new Set(sources.filter(require('./routing.cjs').uuid))];
+  const origins=new Map();
+  const keep=/^(SystemRoot|WINDIR|TEMP|TMP|Path|PATHEXT|ComSpec|USERPROFILE|USERNAME|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|SystemDrive|OS|PROCESSOR_ARCHITECTURE|HTTPS?_PROXY|NO_PROXY|ALL_PROXY)$/i;
+  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>keep.test(k)));
+  if(!path.isAbsolute(config.exe)||path.basename(config.exe).toLowerCase()!=='codex.exe')return null;
+  return new Promise(resolve=>{
+    const p=spawn(config.exe,['app-server','--listen','stdio://'],{cwd:config.project,windowsHide:true,env,stdio:['pipe','pipe','ignore']});
+    const rl=createInterface({input:p.stdout});
+    let quota,awaiting=1+keys.length;
+    const t=setTimeout(()=>finish(),17000);
+    let done=false;
+    function finish(){
+      if(done)return;
+      done=true;clearTimeout(t);rl.close();p.stdin.end();
+      if(p.exitCode===null)setTimeout(()=>{if(p.exitCode===null&&!p.killed)p.kill();},1800).unref();
+      resolve({codex:quota??null,origins});
+    }
+    const emit=o=>p.stdin.write(JSON.stringify(o)+'\n');
+    p.once('error',()=>finish(null));p.once('close',()=>finish(null));p.stdin.on('error',()=>finish(null));
+    rl.on('line',s=>{
+      if(done||s.length>524288)return;
+      try{
+        const data=JSON.parse(s);
+        if(!Number.isInteger(data.id))return;
+        if(data.id===1&&data.result){
+          emit({method:'initialized',params:{}});
+          emit({id:2,method:'account/rateLimits/read'});
+          keys.forEach((threadId,i)=>emit({id:i+3,method:'thread/read',params:{threadId,includeTurns:false}}));
+        }else if(data.id===1)finish();
+        else if(data.id>=2&&data.id<3+keys.length){
+          if(data.id===2)quota=data.result?parseCodex(data.result):null;
+          else{
+            const id=keys[data.id-3],v=data.result?.thread;
+            if(v?.id===id&&v.reasoningEffort==='persistent'&&Array.isArray(v.turns)&&!v.turns.length)
+              origins.set(id,{id,cwd:v.cwd,reasoningEffort:'persistent',turns:[]});
+          }
+          if(--awaiting===0)finish();
+        }
+      }catch{finish(null);}
+    });
+    emit({id:1,method:'initialize',params:{clientInfo:{name:'agentlink_usage',title:'AgentLink usage',version:'4.2'}}});
+  }).catch(()=>null);
+}
+function readers(config){
+  const source=officialReader(config.project);
+  return async(sources=[])=>{
+    const [google,data]=await Promise.all([query(source),readCodex(config,sources)]);
+    return {google,codex:data?.codex??null,origins:data?.origins};
+  };
+}
+async function persistent(config,source,folder){
+  const data=await readCodex(config,[source]);
+  const v=data?.origins?.get(source);
+  if(!v||v.id!==source)return false;
+  const {area}=require('./store.cjs');
+  return area(v.cwd).key===area(folder).key;
+}
+module.exports={readers,persistent};
