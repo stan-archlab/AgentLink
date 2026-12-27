@@ -1,4 +1,4 @@
-# AgentLink 4.3 下载前须知 · Before you download
+# AgentLink 4.3.1 下载前须知 · Before you download
 
 > [!WARNING]
 > **仅限个人非商业使用。禁止一切与 Anthropic 相关的使用。**  
@@ -16,6 +16,10 @@
 
 ## 识别、误判与责任限制
 
+4.3.1 增加对可见模型别名、上游服务和回退路径的检查。其他模型仍按现有接入条件使用。仅在聊天里提及某个名称或列出可选模型不会单独触发拦截。
+
+请核对发行附件的 SHA-256。加载 `use-policy.cjs` 时发现内容变化、版本不符或缺失，官方入口会返回 `policy-integrity` 并停止当前操作。请保留个人数据，重新核对原始发行包。本地检查无法约束重写整个客户端的人。许可第三条同样适用于为受限用途改写或移除检查的行为。
+
 **命中后，AgentLink 拒绝本次操作或拒收结果，返回 `anthropic-restricted`。不会因触发限制而删除、加密或损坏文件，也不会永久锁定设备。**
 
 程序只根据本机可见的宿主标识、路由设置和接口返回的模型信息判断。标识可能过时或缺失，代理可能隐藏模型，自动路由也可能在交题后才选定模型。因此会有误判和漏判。未拦截不等于许可。已发出的内容和已消耗的额度可能无法撤回。请在派发前核实实际服务方和回退模型。
@@ -25,6 +29,10 @@
 **软件按现状提供。在法律允许的最大范围内，权利人及贡献者不对误判、漏判、操作中断或无法使用造成的损失承担责任。法律不得排除或限制的责任除外。**
 
 ## English
+
+Version 4.3.1 also checks visible model aliases, upstream providers and fallback routes. Mentioning a name in chat or listing an available model alone does not trigger a refusal. Other models remain subject to the normal requirements for each client.
+
+Compare the release asset with the SHA-256 on its download page. An absent, modified or mismatched policy file causes official entry points to stop the operation with `policy-integrity`. Preserve personal data and check the original package. A local check cannot detect every rewrite of a client. Section 3 also prohibits removing or evading checks to carry out or facilitate prohibited use.
 
 Read [the license](LICENSE), especially sections 3 and 5, before downloading, installing or connecting a service. Do not download or use the software for a prohibited purpose.
 
