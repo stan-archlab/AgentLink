@@ -109,7 +109,7 @@ test('X 请求挂起也不会挡住本地额度检查和派单，返回后独立
   const pending=new Promise(r=>{release=r;}),work=new Set();
   const api={quota:async()=>{official++;return {google:{at:at,gemini:{'5h':{fraction:.8},weekly:{fraction:.9}}}};},
     xNews:async()=>{queried++;return pending;},sendAg:async()=>{delivered++;}};
-  const store={meter:f.m,cliReady:()=>[],waiting:()=>[],nextCheck:()=>null,pulse:()=>{},pending:()=>[{id:'id'}],
+  const store={meter:f.m,postReady:()=>[],waiting:()=>[],nextCheck:()=>null,pulse:()=>{},pending:()=>[{id:'id'}],
     claim:()=>({action:'ask',question:'ok',id:'abababababababab',deadline:at+60000,target:'99999999-9999-9999-9999-999999999999'}),
     beforeSend:()=>true,notSent:()=>{delivered++;},sent:()=>{},root:'',brain:''};
   const tick1=tick(store,api,0,work);

@@ -3,6 +3,7 @@ const {execFile} = require('node:child_process');
 const {promisify} = require('node:util');
 const path = require('node:path');
 const os = require('node:os');
+const policy = require('./use-policy.cjs');
 
 // Antigravity 2.43.1's agentapi.bat runs this program with 'agentapi'.
 // Pass the entire prompt as a single argv item without interpreting it in cmd.
@@ -29,6 +30,7 @@ function errorCode(error) {
 }
 
 function createTransport(config, execFileAsync = promisify(execFile), env = process.env) {
+  policy.host(env);
   const {ag, exe, project} = config || {};
   const firstInstall=config?.format===2&&ag===undefined&&config.codex===undefined;
   if ((!firstInstall&&!isUuid(ag)) || !localPath(project) || !localPath(exe)
@@ -45,19 +47,27 @@ function createTransport(config, execFileAsync = promisify(execFile), env = proc
       throw failure(errorCode(error));
     }
   }
+  function checkDelivery(result){
+    // Some versions report routing only in a JSON receipt. Plain status
+    // lines, titles and message content are not evidence about a model.
+    let receipt;
+    try{receipt=JSON.parse(String(result.stdout||''));}catch{return;}
+    policy.route(receipt);
+  }
 
   async function sendAg(text,target=ag) {
     if(!isUuid(target))throw failure('invalid-target');
     if (typeof text!=='string' || !text.trim() || text.startsWith('-') || text.includes('\0')) {
       throw failure('invalid-message');
     }
-    await run(agent,['agentapi','send-message',target,text],__dirname,env);
+    checkDelivery(await run(agent,['agentapi','send-message',target,text],__dirname,env));
   }
 
   async function newAg(text,label) {
     if(!label||/[\x00-\x1f]/.test(label)||label.length>120||!text||text.startsWith('-'))throw failure('invalid-creation');
     const title='--title='+label;
     const result=await run(agent,['agentapi','new-conversation',title,text],__dirname,env);
+    checkDelivery(result);
     const ids=[...new Set(String(result.stdout||'').match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/ig)||[])];
     if(ids.length===1)return ids[0].toLowerCase();
     // Some releases record the ID in the Sidecar's own event instead of stdout.
@@ -74,17 +84,18 @@ function createTransport(config, execFileAsync = promisify(execFile), env = proc
           if(!st.isFile()||st.size>100000||st.mtimeMs<Date.now()-60000)continue;
           const e=JSON.parse(fs.readFileSync(f,'utf8')), item=e?.payload?.newConversation;
           if(e.error||!item||![item.prompt,item.content].includes(text))continue;
+          policy.route(item);
           for(const id of [item.conversationId,item.conversation_id,item.id])if(isUuid(id))candidates.add(id.toLowerCase());
         }
         if(candidates.size===1)return [...candidates][0];
-      }catch{}
+      }catch(e){if(e.code===policy.code)throw e;}
     }
     throw failure('creation-unconfirmed');
   }
 
   // Query only the user-selected peer. Do not retain the raw metadata, titles
   // or conversation text. Some releases omit the optional project fields.
-  async function metadata(target){
+  async function metadata(target,{routeOnly=false}={}){
     if(!isUuid(target))throw failure('invalid-target');
     let result;
     try{result=await run(agent,['agentapi','get-conversation-metadata',target],__dirname,env);}
@@ -93,6 +104,7 @@ function createTransport(config, execFileAsync = promisify(execFile), env = proc
     try{value=JSON.parse(String(result.stdout||''));}
     catch{throw failure('project-unverified');}
     if(!value||typeof value!=='object'||Array.isArray(value)||value.error)throw failure('project-unverified');
+    policy.route(value);
     const objects=[value,value.metadata,value.conversationMetadata,value.conversation,value.result].filter(Boolean);
     function field(values,valid){
       const unique=[...new Set(values.filter(v=>v!==undefined&&v!==null&&v!==''))];
@@ -100,6 +112,7 @@ function createTransport(config, execFileAsync = promisify(execFile), env = proc
       return unique[0]??null;
     }
     const conversationId=field(objects.flatMap(x=>[x.conversationId,x.conversation_id]),isUuid);
+    if(routeOnly)return {conversationId:conversationId?.toLowerCase()||null};
     const projectId=field(objects.flatMap(x=>[x.projectId,x.project_id,x.project?.id]),v=>typeof v==='string'&&/^[a-zA-Z0-9_:-]{1,160}$/.test(v));
     const projectName=field(objects.flatMap(x=>[x.projectName,x.project_name,x.project?.name]),v=>typeof v==='string'&&v.length<=256);
     return conversationId||projectId||projectName?{conversationId:conversationId?.toLowerCase()||null,projectId,projectName}:null;

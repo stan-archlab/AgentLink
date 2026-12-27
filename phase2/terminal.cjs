@@ -163,20 +163,21 @@ function selfcheck(sql,j,now,dispose,seed){
   timer.unref();
   function stop(){if(!closed){closed=true;clearInterval(timer);dispose(stop);}}
   function publish(){issued=!closed&&current()?.status==='sent';if(!issued)stop();}
-  function accept(line){
+  function prepare(line){
     const job=current();if(closed||!issued||job?.status!=='sent'||!job.sent)return false;
     if(sendingAt==null)return false;
     const proof=parse(line,j,digest,null,sendingAt,now());
     if(!proof||proof.result.tests!==8)return false;
     proof.result.evidence='installed-input-checksum';
-    return !!change("UPDATE test_runs SET state='completed',started=?,finished=?,result=?,permit=NULL WHERE job=? AND state='dispatched' AND permit=?",
+    return ()=>!!change("UPDATE test_runs SET state='completed',started=?,finished=?,result=?,permit=NULL WHERE job=? AND state='dispatched' AND permit=?",
       proof.started,proof.finished,JSON.stringify(proof.result),j.id,permit);
   }
+  function accept(line){const save=prepare(line);return !!save&&save();}
   function canSend(){
     if(closed||current()?.status!=='sending'||sendingAt!=null)return false;
     sendingAt=now();return true;
   }
-  return {stop,publish,accept,canSend};
+  return {stop,publish,accept,prepare,canSend};
 }
 function selfInstructions(j){
   const exe=path.join(os.homedir(),'.cache','codex-runtimes','codex-primary-runtime','dependencies','node','bin','node.exe');
@@ -300,7 +301,7 @@ function serve(sql,ctx,j,now,dispose){
     timer=setInterval(observe,100);
     timer.unref();
   }catch(e){stop();throw e;}
-  function accept(line){
+  function prepare(line){
     if(closed||!claimed||current()?.status!=='sent'||!unchanged())return false;
     const proof=parse(line,j,row.digest,key,Math.max(created,claimedAt),now());
     if(!proof)return false;
@@ -308,10 +309,11 @@ function serve(sql,ctx,j,now,dispose){
       proof.result.evidence='cli-project-lease';
       if(j.expected&&proof.result.tests!==j.expected&&proof.result.outcome==='passed')proof.result.outcome='incomplete';
     }
-    return !!change("UPDATE test_runs SET state='completed',started=?,finished=?,result=?,permit=NULL WHERE job=? AND state='dispatched' AND permit=?",
+    return ()=>!!change("UPDATE test_runs SET state='completed',started=?,finished=?,result=?,permit=NULL WHERE job=? AND state='dispatched' AND permit=?",
       proof.started,proof.finished,JSON.stringify(proof.result),j.id,permit);
   }
-  return {stop,publish,accept,canSend:()=>!closed&&current()?.status==='sending'&&unchanged()};
+  function accept(line){const save=prepare(line);return !!save&&save();}
+  return {stop,publish,accept,prepare,canSend:()=>!closed&&current()?.status==='sending'&&unchanged()};
 }
 // Keep long paths and all file names out of the text the agent must copy.
 // The ASCII launcher is local, generated from fixed code and validated IDs.

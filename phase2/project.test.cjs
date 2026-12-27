@@ -84,6 +84,40 @@ test('换绑必须声明预期测试数量，计数不合要求时保留旧目�
   assert.equal(r.execution.result.outcome,'incomplete');assert.equal(r.execution.result.tests,3);
   assert.equal(f.s.status(C).target,A);assert.throws(()=>f.send(p,opt),/invalid-test-plan/);
 });
+test('CLI 原会话交付与执行分开核验，异常无正文，统计只记有凭证的结果',async t=>{
+  const f=setup(t),prior=f.send(f.plan());
+  await tick(f.w,f.api);await tick(f.w,f.api);
+  assert.equal(f.s.read(C,prior.id).status,'received');
+  const s=f.s,key=s.status(C).threadKey,quota=f.api.quota;
+  s.meter.configure({autoDelegate:true});s.delivery(true);
+  f.api.quota=async()=>({...await quota(),codex:{at:Date.now(),plan:'pro',codex:{weekly:{fraction:.5,reset:null}}}});
+  s.meter.record(await f.api.quota());
+  const give=()=>s.autoDeliver(C,key,B,{kind:'code',brief:'独立的纯函数',criteria:'兼容大数',sanitized:true});
+  const mock={...f.api,cli:async (j,text,begin)=>{
+    assert.equal(j.target,B);assert.equal(j.nativeId,P);assert.equal(j.action,'deliver');
+    assert.match(text,/禁止调用任何工具/);assert.match(text,/兼容大数/);assert.doesNotMatch(text,/只读咨询|run\.cmd/);
+    assert.equal(begin(),true);
+    return {body:'BEGIN '+j.id+' code\n'+ 'x'.repeat(9600)+'\nEND '+j.id,ran:false};
+  }};
+  const job=give();await tick(f.w,mock);
+  assert.throws(()=>s.candidate(C,job.id),/not-ready/);
+  await tick(f.w,mock);
+  assert.equal(s.candidate(C,job.id).content.length,9601);
+  mock.cli=async(j,text,begin)=>{
+    assert.equal(begin(),true);throw Object.assign(Error('private text'),{code:'cli-oversize'});
+  };
+  const failed=give();await tick(f.w,mock);
+  assert.equal(s.read(C,failed.id).issue,'cli-oversize');
+  assert.throws(()=>s.candidate(C,failed.id),/not-ready/);
+  const plan=s.planTest(C,files),run=s.autoTest(C,files,key,plan.planId,plan.digest);
+  await tick(f.w,f.api);await tick(f.w,f.api);
+  assert.equal(s.read(C,run.id).execution.result.outcome,'passed');
+  const rows=s.workItems(C,24);
+  assert.equal(rows.length,3);
+  assert.deepEqual(rows.filter(r=>r.action==='test'),[{action:'test',status:'received',verdict:null,outcome:'passed'}]);
+  assert.equal(rows.filter(r=>r.verdict==='staged').length,1);
+  assert.equal(rows.filter(r=>r.status==='failed').length,1);
+});
 test('同名错误路径、额外工作区和已占用聊天都不能接管当前配对',t=>{
   const f=setup(t);
   f.projectConfig(f.other);assert.throws(f.plan,/project-mismatch/);
@@ -190,7 +224,7 @@ test('已取消的原目录任务不能再启动或领取凭据',async t=>{
 test('普通 CLI 用户入口不接受未核对的数字、同意开关和错误配对',t=>{
   const f=setup(t);
   const {spawnSync}=require('node:child_process');
-  for(const name of ['client','project','discussion','x-news','assignment','store','receipt','quota','routing','monitor'])
+  for(const name of ['use-policy','client','project','discussion','x-news','assignment','store','delivery','receipt','quota','routing','monitor'])
     fs.copyFileSync(path.join(__dirname,name+'.cjs'),path.join(f.root,name+'.cjs'));
   fs.writeFileSync(path.join(f.root,'pair.json'),JSON.stringify({home:f.home,codex:C,ag:A,root:f.root,project:f.project}));
   const cli=(...args)=>{
@@ -354,7 +388,7 @@ test('收发组件重新上线不会取消直连或冒领回执，直连只由�
         assert.ok(begin());worker=start();assert.equal(worker.waiting().length,0);
         return {body:'继续',ran:false};
       },quota:async()=>{
-        if(worker){assert.equal(worker.cliReady().length,0);worker.close();worker=undefined;worker=start();checked=true;}
+        if(worker){assert.equal(worker.postReady().length,0);worker.close();worker=undefined;worker=start();checked=true;}
         return ops.quota();
       }});
     assert.equal(v.status,'received');assert.equal(v.postState,'done');assert.ok(checked);

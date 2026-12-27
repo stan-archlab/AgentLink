@@ -115,14 +115,17 @@ test('授权未确认、创建失败与未知交付不回退公共聊天，不�
   assert.deepEqual(events,['new']);assert.equal(a.status(C).target,A);
 });
 test('超时回信按需查看，手动重发时旧任务被替代，取消不能被迟到回信恢复',async t=>{
-  const {a,reply,tickOne,advance,events}=setup(t);
+  const {a,reply,tickOne,advance,events,tport}=setup(t);
   await tickOne();
   const j=a.submit(C,'旧问题',true);
   await tickOne();advance(650000);await tickOne();
   reply(j.id,'晚到结果');await tickOne();
   assert.equal(a.read(C,j.id).status,'expired');
   assert.ok(a.status(C).jobs[0].late);
-  assert.equal(a.late(C,j.id).body,'晚到结果');
+  assert.throws(()=>a.late(C,j.id),/late-check-required/);
+  tport.metadata=async id=>({conversationId:id});
+  const token=a.inspect(C);await tickOne();
+  assert.equal(a.late(C,j.id,token).body,'晚到结果');
   assert.throws(()=>a.late(D,j.id),/unknown-job/);
   const k=a.submit(C,'新问题',false,{replace:j.id});
   assert.equal(a.read(C,j.id).status,'superseded');

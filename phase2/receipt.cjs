@@ -26,10 +26,11 @@ function inbox(root,entry,create=false,brain=null){
   }
   return path.join(dir,entry.id+'.txt');
 }
-function readReply(filename,target,settle=0){
+function readReply(filename,target,settle=0,delivery=false){
+  const limit=delivery?require('./delivery.cjs').wireLimit:8000;
   const stat=fs.lstatSync(filename,{throwIfNoEntry:false});
   if(!stat||stat.size===0)return;
-  if(!stat.isFile()||stat.nlink!==1||stat.size>32768)throw Error('invalid-file');
+  if(!stat.isFile()||stat.nlink!==1||stat.size>(delivery?limit*4:32768))throw Error('invalid-file');
   if(settle && Date.now()-stat.mtimeMs<settle)return;
   const text=new TextDecoder('utf-8',{fatal:true}).decode(fs.readFileSync(filename));
   const after=fs.lstatSync(filename);
@@ -37,7 +38,7 @@ function readReply(filename,target,settle=0){
   const [id,...lines]=text.trim().split(/\r?\n/);
   if(id.trim().toLowerCase()!==target)throw Error('wrong-thread');
   const body=lines.join('\n').trim();
-  if(!body||body.length>8000||/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(body))throw Error('invalid-body');
+  if(!body||body.length>limit||/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(body))throw Error('invalid-body');
   return body;
 }
 module.exports={inbox,readReply};

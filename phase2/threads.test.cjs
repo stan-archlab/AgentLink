@@ -43,6 +43,95 @@ function setup(t,legacy=false,wallClock=false){
   w.start();
   return {a,b,w,other,cfg,api,calls,notices,step,reply,slots,now,advance:n=>ts+=n,checks:()=>checks,file};
 }
+test('已配对的桌面聊天按来源和目标分别拦截，正常路由下可继续使用原配对',async t=>{
+  const {a,calls,api,step,reply}=setup(t);
+  const first=a.createProject(C,true,'测试');
+  await step();reply(B,first);await step();
+  const good=api.quota;
+  api.quota=async()=>({...await good(),origins:new Map([[C,{id:C,restricted:true}]])});
+  const x=a.submit(C,'一');await step();
+  assert.equal(a.read(C,x.id).issue,'anthropic-restricted');
+  api.quota=good;
+  api.metadata=async()=>({conversationId:B,model:'us.anthropic.claude'});
+  const y=a.submit(C,'二');await step();
+  assert.equal(a.read(C,y.id).issue,'anthropic-restricted');
+  assert.equal(calls.length,1);
+  api.metadata=async()=>({conversationId:B,model:'gemini'});
+  const z=a.submit(C,'提到 Claude 不代表选中了它');await step();
+  assert.equal(a.read(C,z.id).status,'sent');assert.equal(calls.length,2);
+});
+test('桌面新建后才报告受限模型不确认绑定，原配对中途切换时拒收，不发送通知',async t=>{
+  const {a,b,api,step,reply,notices}=setup(t);
+  const first=a.createProject(C,true,'测试'),second=b.createProject(D,true,'常规');
+  await step();reply(B,first);reply(F,second);
+  api.metadata=async target=>target===B?{conversationId:B,provider:'anthropic'}:null;
+  await step();assert.notEqual(a.status(C).binding,'bound');
+  assert.equal(a.read(C,first.id).issue,'anthropic-restricted');assert.equal(b.status(D).binding,'bound');
+  const q=b.submit(D,'测试',true);await step();
+  api.metadata=async target=>({conversationId:target,actualModelId:'claude-3'});reply(F,q,'受限回信');
+  await step();const result=b.read(D,q.id);
+  assert.equal(result.issue,'anthropic-restricted');assert.equal(result.body,null);
+  assert.equal(b.status(D).binding,'bound');assert.equal(notices.length,0);
+});
+test('回信检查期间不重复查询。同一来源切到受限模型后禁止再发唤醒通知',async t=>{
+  const {a,w,api,step,reply,notices}=setup(t);
+  const first=a.createProject(C,true,'通知');await step();reply(B,first);await step();
+  const q=a.submit(C,'异步',true);await step();reply(B,q,'完成');
+  const good=api.quota;
+  api.quota=async sources=>({...await good(),origins:new Map(sources.map(id=>[id,{id,restricted:true}]))});
+  let count=0,release;
+  const pause=new Promise(r=>{release=r;});
+  api.metadata=async()=>{count++;await pause;return {conversationId:B};};
+  const running=new Set();
+  await tick(w,api,0,running);await tick(w,api,0,running);
+  release();await Promise.all(running);await step();
+  assert.equal(count,1);assert.equal(notices.length,0);
+  assert.equal(a.read(C,q.id).notify,'suppressed');
+});
+test('截止前已观察到的回信在核对期间不丢失，拒收和取消都不允许迟到取件',async t=>{
+  for(const mode of ['ok','restricted','cancel']){
+    const {a,api,step,reply,advance,notices,now}=setup(t);
+    const j=a.createProject(C,true,'核验');
+    await step();advance(j.deadline-now()-1000);reply(B,j);
+    const observed=now();
+    api.metadata=async()=>{
+      advance(2000);
+      a.status(C);
+      if(mode==='cancel')a.cancel(C,j.id);
+      return {conversationId:B,model:mode==='restricted'?'claude-4':'gemini'};
+    };
+    await step();
+    const r=a.read(C,j.id);
+    assert.equal(r.status,mode==='ok'?'received':mode==='cancel'?'cancelled':'invalid');
+    if(mode==='ok'){
+      assert.equal(r.received,observed);assert.equal(a.status(C).binding,'bound');
+    }else{
+      if(mode==='restricted')assert.equal(r.issue,'anthropic-restricted');
+      assert.notEqual(a.status(C).binding,'bound');assert.equal(r.body,null);assert.throws(()=>a.late(C,j.id));
+    }
+    assert.equal(notices.length,0);
+  }
+});
+test('迟到回信必须由原目标重新核对，已知受限结果无法再取，正常结果只作参考',async t=>{
+  const {a:side,cfg,api,step,reply,advance}=setup(t);
+  const first=side.createProject(C,true,'确认');await step();reply(B,first);await step();
+  for(const restricted of [false,true]){
+    api.metadata=async()=>null;
+    const j=side.submit(C,'超时');await step();advance(650000);await step();
+    reply(B,j,'迟到结果');
+    const file=path.join(cfg.brain,B,'scratch','agentlink-'+j.id+'.txt');
+    fs.utimesSync(file,new Date(0),new Date(0));
+    assert.throws(()=>side.late(C,j.id),/late-check-required/);
+    const token=side.inspect(C);
+    api.metadata=async()=>({conversationId:B,model:restricted?'anthropic/claude':'gemini'});
+    await step();
+    if(restricted){
+      assert.throws(()=>side.late(C,j.id,token),/anthropic-restricted/);
+      assert.equal(side.read(C,j.id).issue,'anthropic-restricted');
+      assert.throws(()=>side.late(C,j.id,token));
+    }else assert.equal(side.late(C,j.id,token).body,'迟到结果');
+  }
+});
 test('一项目两线程各自询问、并发建立、乱序验收、并发问答、原线程取件',async t=>{
   const {a,b,calls,notices,step,reply,checks}=setup(t);
   const c=a.status(C),d=b.status(D);
@@ -272,7 +361,7 @@ test('异步消息收信后额度检查跨过截止时间，不再留下发送�
 function cliFor(cfg,other){
   const invoke=require('node:util').promisify(require('node:child_process').execFile);
   const client=path.join(cfg.root,'client.cjs');
-  for(const f of ['client','store','routing','assignment','receipt','quota','discussion','x-news','project','monitor'])fs.copyFileSync(path.join(__dirname,f+'.cjs'),path.join(cfg.root,f+'.cjs'));
+  for(const f of ['use-policy','client','store','delivery','routing','assignment','receipt','quota','discussion','x-news','project','monitor'])fs.copyFileSync(path.join(__dirname,f+'.cjs'),path.join(cfg.root,f+'.cjs'));
   fs.writeFileSync(path.join(cfg.root,'pair.json'),JSON.stringify(cfg));
   return async(source,...args)=>JSON.parse((await invoke(process.execPath,['--no-warnings',client,...args],
     {cwd:other,env:{...process.env,CODEX_THREAD_ID:source},windowsHide:true,timeout:10000})).stdout);

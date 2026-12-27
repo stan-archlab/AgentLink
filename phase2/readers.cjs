@@ -3,18 +3,28 @@ const path=require('node:path');
 const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
 const {query,officialReader,parseCodex}=require('./quota.cjs');
+const policy=require('./use-policy.cjs');
+function originInfo(id,thread){
+  if(!thread||thread.id!==id)return;
+  try{policy.route(thread);}catch(e){
+    if(e.code===policy.code)return {id,restricted:true};
+    throw e;
+  }
+  if(thread.reasoningEffort==='persistent'&&Array.isArray(thread.turns)&&!thread.turns.length)
+    return {id,cwd:thread.cwd,reasoningEffort:'persistent',turns:[]};
+}
 // One temporary stdio app-server per sample. Read only the originating
 // threads' metadata alongside usage. No resume, turns, prompts or changes.
-async function readCodex(config,sources=[]){
+async function readCodex(config,sources=[],includeUsage=true){
   const keys=[...new Set(sources.filter(require('./routing.cjs').uuid))];
   const origins=new Map();
   const keep=/^(SystemRoot|WINDIR|TEMP|TMP|Path|PATHEXT|ComSpec|USERPROFILE|USERNAME|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|SystemDrive|OS|PROCESSOR_ARCHITECTURE|HTTPS?_PROXY|NO_PROXY|ALL_PROXY)$/i;
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>keep.test(k)));
-  if(!path.isAbsolute(config.exe)||path.basename(config.exe).toLowerCase()!=='codex.exe')return null;
+  if(typeof config.exe!=='string'||!path.isAbsolute(config.exe)||path.basename(config.exe).toLowerCase()!=='codex.exe')return null;
   return new Promise(resolve=>{
     const p=spawn(config.exe,['app-server','--listen','stdio://'],{cwd:config.project,windowsHide:true,env,stdio:['pipe','pipe','ignore']});
     const rl=createInterface({input:p.stdout});
-    let quota,awaiting=1+keys.length;
+    let quota,awaiting=Number(includeUsage)+keys.length;
     const t=setTimeout(()=>finish(),17000);
     let done=false;
     function finish(){
@@ -32,21 +42,20 @@ async function readCodex(config,sources=[]){
         if(!Number.isInteger(data.id))return;
         if(data.id===1&&data.result){
           emit({method:'initialized',params:{}});
-          emit({id:2,method:'account/rateLimits/read'});
+          if(includeUsage)emit({id:2,method:'account/rateLimits/read'});
           keys.forEach((threadId,i)=>emit({id:i+3,method:'thread/read',params:{threadId,includeTurns:false}}));
         }else if(data.id===1)finish();
         else if(data.id>=2&&data.id<3+keys.length){
           if(data.id===2)quota=data.result?parseCodex(data.result):null;
           else{
-            const id=keys[data.id-3],v=data.result?.thread;
-            if(v?.id===id&&v.reasoningEffort==='persistent'&&Array.isArray(v.turns)&&!v.turns.length)
-              origins.set(id,{id,cwd:v.cwd,reasoningEffort:'persistent',turns:[]});
+            const id=keys[data.id-3],v=originInfo(id,data.result?.thread);
+            if(v)origins.set(id,v);
           }
           if(--awaiting===0)finish();
         }
       }catch{finish(null);}
     });
-    emit({id:1,method:'initialize',params:{clientInfo:{name:'agentlink_usage',title:'AgentLink usage',version:'4.2'}}});
+    emit({id:1,method:'initialize',params:{clientInfo:{name:'agentlink_usage',title:'AgentLink usage',version:'4.3'}}});
   }).catch(()=>null);
 }
 function readers(config){
@@ -56,11 +65,18 @@ function readers(config){
     return {google,codex:data?.codex??null,origins:data?.origins};
   };
 }
-async function persistent(config,source,folder){
-  const data=await readCodex(config,[source]);
+async function assertSource(config,source){
+  if(!require('./routing.cjs').uuid(source))return;
+  const data=await readCodex(config,[source],false);
   const v=data?.origins?.get(source);
-  if(!v||v.id!==source)return false;
+  if(!v||v.id!==source)return;
+  if(v.restricted)throw Object.assign(Error(policy.code),{code:policy.code});
+  return v;
+}
+async function persistent(config,source,folder){
+  const v=await assertSource(config,source);
+  if(!v)return false;
   const {area}=require('./store.cjs');
   return area(v.cwd).key===area(folder).key;
 }
-module.exports={readers,persistent};
+module.exports={readers,persistent,originInfo,assertSource};

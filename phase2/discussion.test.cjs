@@ -193,7 +193,7 @@ test('命令行真实分轮、可读中文记录、主动截止及别名，旧�
   const {execFile}=require('node:child_process'),run=require('node:util').promisify(execFile);
   const {w:worker,cfg,key,sent}=room(t,true);
   const home=cfg.root;
-  for(const f of ['client','store','routing','discussion','assignment','receipt','x-news','project','monitor','quota'])
+  for(const f of ['use-policy','client','store','delivery','routing','discussion','assignment','receipt','x-news','project','monitor','quota'])
     fs.copyFileSync(path.join(__dirname,f+'.cjs'),path.join(home,f+'.cjs'));
   fs.writeFileSync(path.join(home,'pair.json'),JSON.stringify(cfg));
   const encode=v=>'uri:'+encodeURIComponent(JSON.stringify(v));

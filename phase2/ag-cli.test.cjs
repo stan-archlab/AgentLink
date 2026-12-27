@@ -23,6 +23,16 @@ test('CLI 先验证 init，再发送单条 JSON，只接受原会话 RESULT 和�
   f.step('user_input');f.step('run_command',2);f.step('agent_response',3);f.result();f.close();
   const r=await done;assert.equal(r.body,'RESULT ...');assert.equal(r.ran,true);
 });
+test('CLI 初始化声明受限模型时不交题，交题后才显露的受限路由不接收答案',async()=>{
+  for(const atInit of [true,false]){
+    const f=fixture(),p=f.turn({...j,action:'deliver'});
+    if(atInit)f.init({init:{cwd:j.project,permission_mode:'request-review',model:'anthropic/claude-4'}});
+    else{f.init();f.result({model_provider:'anthropic'});}
+    f.close();await assert.rejects(p,{code:'anthropic-restricted'});
+    assert.equal(f.opened(),atInit?0:1);
+    if(atInit)assert.equal(f.sent(),'');
+  }
+});
 test('错误会话、目录、跳过许可或在 init 前取消，任何一个都不发提示词',async()=>{
   for(const change of [{conversation_id:j.nativeId},{init:{cwd:j.project,permission_mode:'always-proceed'}},{init:{cwd:path.dirname(j.project),permission_mode:'request-review'}},null]){
     const f=fixture(),p=f.turn();if(change===null)f.cancel();
@@ -47,6 +57,28 @@ test('只读咨询不接受任何终端动作，答复必须有内容且无控�
   for(const body of ['', 'ok\u0000bad','ok']){
     const f=fixture(),p=f.turn({...j,action:'ask'});f.init();if(body==='ok')f.step('run_command');
     f.result({response:body});f.close();await assert.rejects(p);
+  }
+});
+test('交付允许完整代码文本，仍拒绝终端和文件动作，咨询的长度限制不受影响',async()=>{
+  for(const [action,tool,n,ok] of [['deliver',null,7000,true],['deliver','run_command',10,false],
+    ['deliver','write_to_file',10,false],['deliver',null,24070,true],['deliver',null,25001,false],['ask',null,4000,false]]){
+    const f=fixture(),p=f.turn({...j,action});f.init();if(tool)f.step(tool);
+    f.result({response:'x'.repeat(n)});f.close();
+    if(ok)assert.equal((await p).body.length,n);else await assert.rejects(p);
+  }
+});
+test('交付通道区分上游失败、长度、空白、控制字符、无回执退出与流中断，错误不带回复',async()=>{
+  for(const [mode,err] of [['model','cli-result-error'],['empty','cli-empty'],['long','cli-oversize'],
+    ['control','cli-invalid-body'],['missing','cli-missing-result'],['stream','cli-stream'],['exit','cli-exit']]){
+    const f=fixture(),p=f.turn({...j,action:'deliver'});f.init();
+    if(mode==='model')f.result({status:'ERROR',response:'private text'});
+    if(mode==='empty')f.result({response:' '});
+    if(mode==='long')f.result({response:'x'.repeat(25001)});
+    if(mode==='control')f.result({response:'private text\0'});
+    if(mode==='stream')f.child.stdout.emit('error',Error('private text'));
+    if(mode==='exit')f.child.emit('close',7);
+    f.close();
+    await assert.rejects(p,e=>e.code===err&&e.message===err);
   }
 });
 test('生成的 AG 命令按 project 和 conversation 双锁定，使用沙箱，禁止跳过许可和继续最近会话',()=>{

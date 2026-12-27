@@ -5,6 +5,7 @@ const {spawn}=require('node:child_process'),{createInterface}=require('node:read
 const {check,uuid}=require('./routing.cjs');
 const {checkProject,same}=require('./project.cjs');
 const {cliExecutable}=require('./quota.cjs');
+const policy=require('./use-policy.cjs');
 const error=code=>Object.assign(Error(code),{code});
 function flags(j){
   check(uuid(j.target)&&uuid(j.nativeId)&&j.target!==j.nativeId,'invalid-target');
@@ -27,6 +28,7 @@ function exchange(child,j,text,begin,alive,verify){
     let total=0,opened=false,settled=false,answer=null;
     let commandIndex=null,ran=false,reportedExit=null,terminalResult=null;
     const test=j.action==='test',expected=text.split('\n').find(l=>l.startsWith('& '));
+    const delivery=j.action==='deliver',reason=tag=>delivery?tag:'cli-failed';
     const passive=new Set(['user_input','agent_response','checkpoint','system_message','system_notification','planner_response','thinking','conversation_summary','task_boundary','finish','ephemeral_message','model_response','tool_call_proposal','status_update']);
     const timeout=setTimeout(()=>fail('cli-timeout'),Math.max(1,Math.min(j.deadline-Date.now(),205000)));
     const pulse=setInterval(()=>{try{if(!alive())fail('test-stopped');}catch{fail('cli-failed');}},400);
@@ -40,14 +42,16 @@ function exchange(child,j,text,begin,alive,verify){
     }
     function fail(code){finish(error(code));}
     child.once('error',()=>fail('cli-unavailable'));
-    child.stdin.on('error',()=>fail('cli-failed'));
-    rl.on('error',()=>fail('cli-failed'));
-    child.stdout.on('error',()=>fail('cli-failed'));
+    child.stdin.on('error',()=>fail(reason('cli-stream')));
+    rl.on('error',()=>fail(reason('cli-stream')));
+    child.stdout.on('error',()=>fail(reason('cli-stream')));
     child.stdout.on('data',b=>{total+=b.length;if(total>2097152)fail('cli-protocol');});
     child.once('close',code=>{
       if(settled)return;
       try{
-        check(opened&&code===0&&answer,'cli-failed');check(alive(),'test-stopped');verify();finish();
+        check(code===0,reason('cli-exit'));
+        check(opened&&answer,reason('cli-missing-result'));
+        check(alive(),'test-stopped');verify();finish();
       }catch(e){fail(e.code||'cli-failed');}
     });
     rl.on('line',line=>{
@@ -55,6 +59,7 @@ function exchange(child,j,text,begin,alive,verify){
       try{
         const event=JSON.parse(line);
         check(!answer&&event&&typeof event==='object','cli-protocol');
+        policy.route(event);
         if(!opened){
           check(event.event==='init'&&event.conversation_id===j.target,'wrong-thread');
           const a=event.init;
@@ -114,8 +119,11 @@ function exchange(child,j,text,begin,alive,verify){
         }
         check(event.event==='result'&&event.result?.conversation_id===j.target,'wrong-thread');
         const r=event.result;
-        check(r.status==='SUCCESS'&&typeof r.response==='string'&&r.response.trim()&&r.response.length<=3500&&
-          !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(r.response),'cli-failed');
+        check(r.status==='SUCCESS',reason('cli-result-error'));
+        check(typeof r.response==='string'&&r.response.trim(),reason('cli-empty'));
+        check(delivery?r.response.replaceAll('\r\n','\n').length<=require('./delivery.cjs').wireLimit:
+          r.response.length<=3500,reason('cli-oversize'));
+        check(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(r.response),reason('cli-invalid-body'));
         answer=r.response.trim();trace.returned=true;
         if(test&&answer.startsWith('RESULT ')){
           trace.exitReported=reportedExit!==null;
@@ -131,7 +139,8 @@ function exchange(child,j,text,begin,alive,verify){
 function transport(config){
   const verified=cliExecutable(config.project);
   return async function cli(j,text,begin,alive){
-    check(j.channel==='cli'&&j.place==='cli'&&['test','ask'].includes(j.action)&&typeof text==='string'&&text.length<24000,'cli-protocol');
+    policy.host();
+    check(j.channel==='cli'&&j.place==='cli'&&['test','ask','deliver'].includes(j.action)&&typeof text==='string'&&text.length<24000,'cli-protocol');
     let exe,env;
     try{({exe,env}=await verified());}catch{throw error('cli-unavailable');}
     const verify=()=>checkProject(j.project,j.nativeId,j.target);

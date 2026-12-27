@@ -4,6 +4,7 @@ const {randomBytes,createHash}=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {meter}=require('./monitor.cjs');
 const discussion=require('./discussion.cjs');
+const delivery=require('./delivery.cjs');
 const {estimate,delta}=require('./quota.cjs');
 const {inbox,readReply}=require('./receipt.cjs');
 const {migrate,routing,uuid,check,active,realPath}=require('./routing.cjs');
@@ -53,7 +54,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       "CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,source TEXT,target TEXT,status TEXT,created INTEGER,deadline INTEGER,question TEXT,body TEXT,notify TEXT,sent INTEGER,received INTEGER,issue TEXT);"+
       "CREATE TABLE IF NOT EXISTS projects(project TEXT PRIMARY KEY, label TEXT, box TEXT UNIQUE, target TEXT UNIQUE, state TEXT, created INTEGER);");
     const fields=new Set(all("PRAGMA table_info(jobs)").map(x=>x.name));
-    const extra={project:'TEXT',box:'TEXT',kind:'TEXT',chain:'TEXT',prior:'TEXT',action:'TEXT',consent:'TEXT',pre:'TEXT',post:'TEXT',postState:'TEXT',supersededBy:'TEXT',channel:'TEXT',overlap:'INTEGER DEFAULT 0',directOwner:'INTEGER NOT NULL DEFAULT 0'};
+    const extra={project:'TEXT',box:'TEXT',kind:'TEXT',chain:'TEXT',prior:'TEXT',action:'TEXT',consent:'TEXT',pre:'TEXT',post:'TEXT',postState:'TEXT',supersededBy:'TEXT',channel:'TEXT',overlap:'INTEGER DEFAULT 0',directOwner:'INTEGER NOT NULL DEFAULT 0',observed:'INTEGER'};
     for(const [k,type] of Object.entries(extra))if(!fields.has(k))db.exec("ALTER TABLE jobs ADD COLUMN "+k+" "+type);
     const routing=new Set(all("PRAGMA table_info(projects)").map(x=>x.name));
     if(!routing.has('requestedTitle')){
@@ -69,9 +70,11 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       "CREATE INDEX IF NOT EXISTS by_thread ON jobs(project,source,created);");
     migrate(sql,config,seed);
     discussion.schema(db);
+    delivery.schema(db);
     require('./assignment.cjs').schema(db);
   });
   const m=meter(db,now);
+  const drafts=delivery.deliveries(sql,m,now);
   const routes=routing(sql,here,now,config.home);
   const projectsApi=require('./project.cjs').projectRoutes(sql,here,now,config.home,routes.proposed);
   const {thread}=routes;
@@ -85,7 +88,10 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     // Before the first external call we can release the reservation. After that
     // even a timeout could mean a real chat exists, so never auto-create again.
     for(const row of all("SELECT id FROM jobs WHERE action IN ('new','bind') AND status IN ('pending','held') AND (deadline<=? OR (status='pending' AND created<=?))",t,t-45000))routes.releaseUnsent(row.id);
-    change("UPDATE jobs SET status='expired',question=NULL WHERE (deadline<=? AND status IN "+active+") OR (status='pending' AND created<=?)",t,t-45000);
+    // Only a reply actually observed before deadline may finish its model
+    // check afterwards. This does not extend execution or notification rights.
+    change("UPDATE jobs SET status='expired',question=NULL WHERE (deadline<=? AND status IN "+active+
+      " AND (observed IS NULL OR observed<=?)) OR (status='pending' AND created<=?)",t,t-35000,t-45000);
     change("UPDATE jobs SET notify='suppressed' WHERE notify='sending' AND deadline<=?",t);
     change("UPDATE jobs SET postState='missed' WHERE directOwner=1 AND postState='waiting' AND deadline<=?",t);
     routes.expireReservations();
@@ -105,7 +111,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   function online(){
     if(maintenance())return false;
-    const seen=q('SELECT seen FROM pulse WHERE k=42')?.seen;
+    const seen=q('SELECT seen FROM pulse WHERE k=43')?.seen;
     const legacy=q('SELECT seen FROM pulse WHERE k=1')?.seen;
     return seen!==undefined && now()>=seen && now()-seen<45000 && (legacy===undefined||now()-legacy>=15000);
   }
@@ -115,7 +121,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     check(j,'unknown-job');return j;
   }
   function lateBody(j){
-    if(j.channel==='cli'||j.status!=='expired'||!j.sent||!uuid(j.target)||j.supersededBy)return;
+    if(j.action==='deliver'||j.channel==='cli'||j.status!=='expired'||!j.sent||!uuid(j.target)||j.supersededBy)return;
     try{return readReply(inbox(root,j,false,brain),j.target,750);}catch{return;}
   }
   function display(j){
@@ -123,6 +129,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     info.autoReason=rounds.delegation(j.chain)?.reason??null;
     const brief=rounds.brief(j);if(brief)info.discussion=brief;
     if(j.action==='test')info.execution=require('./assignment.cjs').view(sql,j);
+    if(j.action==='deliver')info.delivery=drafts.view(j);
     if(j.status==='expired')info.late=!!lateBody(j);
     if(j.status==='sent'&&now()-j.sent>=60000)info.hint='check-permissions';
     return info;
@@ -130,11 +137,12 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   function status(source){
     thread(source);expire();
     const jobs=all("SELECT * FROM jobs WHERE source=? AND project=? ORDER BY created DESC,rowid DESC LIMIT 8",source,here.key).map(display);
-    return {version:'4.2',online:online(),source,project:here.label,projectKey:here.box,
+    return {version:'4.3',online:online(),source,project:here.label,projectKey:here.box,delivery:drafts.settings(),
       ...routes.describe(source),jobs,quota:m.view()};
   }
   function projects(source){expire();return routes.list(source);}
   function visibleBody(job,body){
+    if(job.action==='deliver')return null;
     if(job.action!=='test'||!body)return body;
     const lines=body.split(/\r?\n/);
     const visible=lines.filter(line=>!/(?:\b(?:RESULT|BLOCKED)\s|(?:terminal-runner|run-test)\.cjs|start\.once|lease\.json|(?:packet|bundle|trial)-[0-9a-f]{16}-|--(?:permission|allow-fs-)|\b[0-9a-f]{32,}\b|[A-Z]:[\\/])/i.test(line)).join('\n').trim();
@@ -150,9 +158,13 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     const body=j.status==='received'||['test-not-run','test-unverified'].includes(j.issue)?visibleBody(j,j.body):null;
     return {...display(j),body,online:online(),fresh:j.deadline>now(),quota:m.view()};
   }
-  function late(source,id){
+  function late(source,id,token){
     expire();const j=owned(source,id);check(j.status==='expired','not-expired');
     const body=lateBody(j);check(body,'no-late-reply');
+    check(token&&uuid(j.target),'late-check-required');
+    const {state}=routes.inspection(source,token,j.target);
+    if(state===require('./use-policy.cjs').code)issue(id,state);
+    check(['available','not-reported'].includes(state),state);
     return {id,status:'late-reference',body:visibleBody(j,body)};
   }
   function collect(source,id){
@@ -197,12 +209,13 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   // message payload, route creation, test execution or quota refresh effects.
   function decide(source,reason){
     thread(source);
-    const actions={tradeoff:'discuss',blocked:'discuss',review:'review','offline-test':'test',
+    const actions={tradeoff:'discuss',blocked:'discuss',review:'review','offline-test':'test',deliver:'deliver',
       routine:'local',sensitive:'local',write:'local','local-only':'local'};
     check(Object.hasOwn(actions,reason),'invalid-intent');
     const local=why=>({action:'local',reason:why});
     const v=m.view();
     if(!v.policy.autoDelegate)return local('auto-disabled');
+    if(reason==='deliver'&&!drafts.settings().enabled)return local('delivery-disabled');
     if(actions[reason]==='local')return local(reason);
     const route=routes.binding(source);
     if(route?.state!=='bound'||!uuid(route.target))return local('project-unbound');
@@ -210,7 +223,38 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     if(q('SELECT 1 FROM jobs WHERE project=? AND source=? AND status IN '+active,here.key,source))return local('busy');
     const hold=discussion.autoQuota(v);
     if(hold)return local(hold);
-    return {action:actions[reason],reason,threadKey:routes.describe(source).threadKey};
+    return {action:actions[reason],reason,threadKey:routes.describe(source).threadKey,...(reason==='deliver'?{target:route.target}:{})};
+  }
+  function autoDeliver(source,expectedKey,target,input){
+    const {kind,question}=delivery.prepare(input);
+    check(expectedKey===routes.describe(source).threadKey,'thread-approval-required');
+    return insert(source,question,false,'deliver',{expectedKey,target,kind,autoReason:'deliver'});
+  }
+  function boundDelivery(source,id){
+    const j=owned(source,id),r=routes.binding(source);
+    check(r?.state==='bound'&&r.target===j.target&&r.box===j.box&&r.channel===j.channel,'wrong-thread');
+    return j;
+  }
+  function candidate(source,id){
+    return transaction(()=>drafts.candidate(boundDelivery(source,id)));
+  }
+  function resolveDelivery(source,id,hash,verdict,evidence){
+    return transaction(()=>drafts.resolve(boundDelivery(source,id),hash,verdict,evidence));
+  }
+  function workItems(source,hours){
+    thread(source);
+    check(Number.isSafeInteger(hours)&&hours>=1&&hours<=720,'invalid-hours');
+    expire();
+    const end=now();
+    // Only this project's originating chat. Never read answers, task text,
+    // file names or identifiers into the statistics module.
+    return all("SELECT j.action,j.status,"+
+      "CASE WHEN d.digest IS NOT NULL THEN coalesce(d.verdict,'staged') END AS verdict,"+
+      "CASE WHEN t.state='completed' AND json_valid(t.result) THEN json_extract(t.result,'$.outcome') END AS outcome "+
+      "FROM jobs j JOIN delegations a ON a.chain=j.chain "+
+      "LEFT JOIN deliveries d ON d.job=j.id LEFT JOIN test_runs t ON t.job=j.id "+
+      "WHERE j.project=? AND j.source=? AND j.created BETWEEN ? AND ?",
+      here.key,source,end-hours*3600000,end).map(row=>({...row}));
   }
   function autoConsult(source,expectedKey,input){
     check(input?.sanitized===true,'not-sanitized');
@@ -240,7 +284,12 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       let deadline=t+p.timeoutMinutes*60000,chain=id;
       const moving=action==='test'&&options.move;
       if(moving)check(options.expectedKey===routes.describe(source).threadKey,'location-changed');
-      const b=moving?projectsApi.preflight(source,options.move,options.plan.previousTarget):routes.begin(source,action,options);
+      // Both read-only requests and deliveries require an existing bound route.
+      const b=moving?projectsApi.preflight(source,options.move,options.plan.previousTarget):routes.begin(source,action==='deliver'?'ask':action,options);
+      if(action==='deliver'){
+        check(b.target===options.target,'wrong-thread');
+        drafts.reserve(id,options.kind);
+      }
       if(options.direct){
         check(action==='ask'&&options.discuss&&!asyncMode&&!options.replace&&b.place==='cli'&&b.channel==='cli'&&!maintenance(),'desktop-required');
         check(!online(),'receiver-online');
@@ -266,7 +315,8 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       }
       if(options.autoReason){
         check(!moving&&!options.follow&&!options.replace&&!asyncMode&&
-          (action==='test'&&options.autoReason==='offline-test'||action==='ask'&&options.discuss&&['review','tradeoff','blocked'].includes(options.autoReason)),'auto-scope');
+          (action==='deliver'&&options.autoReason==='deliver'||action==='test'&&options.autoReason==='offline-test'||
+            action==='ask'&&options.discuss&&['review','tradeoff','blocked'].includes(options.autoReason)),'auto-scope');
         check(p.autoDelegate,'auto-disabled');
         change('INSERT INTO delegations VALUES(?,?,?)',chain,options.autoReason,m.generation());
       }
@@ -362,12 +412,12 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   function close(){
     for(const channel of channels.values())channel.stop(Object.assign(Error('worker-closed'),{code:'worker-closed'}));
-    try{if(workerLock)change("DELETE FROM pulse WHERE k=42");}
+    try{if(workerLock)change("DELETE FROM pulse WHERE k=43");}
     finally{db.close();workerLock?.close();}
   }
   function pulse(){
-    const t=now(),last=q('SELECT seen FROM pulse WHERE k=42')?.seen;
-    if(last===undefined||t-last>=5000||last>t)change('INSERT OR REPLACE INTO pulse(k,seen) VALUES(42,?)',t);
+    const t=now(),last=q('SELECT seen FROM pulse WHERE k=43')?.seen;
+    if(last===undefined||t-last>=5000||last>t)change('INSERT OR REPLACE INTO pulse(k,seen) VALUES(43,?)',t);
   }
   function pending(){
     pulse();
@@ -392,6 +442,13 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       expire();
       const j=q("SELECT * FROM jobs WHERE id=? AND status='pending'",id);
       if(!j)return;
+      if(origin?.id===j.source&&origin.restricted===true){
+        const issue=require('./use-policy.cjs').code;
+        routes.releaseUnsent(j.id);
+        change("UPDATE jobs SET status='blocked',issue=?,question=NULL,notify='suppressed' WHERE id=?",issue,j.id);
+        change("UPDATE test_runs SET state='blocked',issue=?,permit=NULL WHERE job=? AND state='planned'",issue,j.id);
+        return;
+      }
       let route;
       try{
         route=projectsApi.trial(j)||routes.binding(j.source,j.project);
@@ -402,11 +459,18 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       }
       const valid=j.action==='new'?route?.state==='opening'&&!j.target:
         ['verify','bind'].includes(j.action)?route?.state==='verifying'&&uuid(j.target)&&j.channel==='scratch':
-        ['ask','test'].includes(j.action)&&route?.state==='bound'&&uuid(j.target)&&j.channel===route.channel;
+        ['ask','test','deliver'].includes(j.action)&&route?.state==='bound'&&uuid(j.target)&&j.channel===route.channel;
       check(valid&&route.target===j.target&&route.box===j.box&&keyOk(j.id)&&uuid(j.source)&&j.source!==j.target&&validText(j.question),'invalid-route');
       const p=m.settings();
       const view=m.view();
       const auto=rounds.delegation(j.chain);
+      if(j.action==='deliver'){
+        j.deliveryKind=drafts.current(j);
+        if(!j.deliveryKind||auto?.reason!=='deliver'){
+          change("UPDATE jobs SET status='blocked',issue='delivery-revoked',question=NULL WHERE id=?",j.id);
+          return;
+        }
+      }
       if(auto&&(rounds.revoked(auto)||discussion.autoQuota(view))){
         change("UPDATE jobs SET status='blocked',issue=?,question=NULL WHERE id=?",rounds.revoked(auto)?'auto-revoked':'auto-quota',j.id);
         return;
@@ -443,6 +507,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       const auto=rounds.delegation(j.chain);
       const view=m.view(),gate=view.google.action;
       const reason=rounds.revoked(auto)?'auto-revoked':
+        j.action==='deliver'&&(auto?.reason!=='deliver'||!j.deliveryKind||drafts.current(j)!==j.deliveryKind)?'delivery-revoked':
         auto&&discussion.autoQuota(view)?'auto-quota':
         !checkBudget(j,view.policy)?'budget':
         gate!=='allow'&&!(j.consent===gate&&['ask','check'].includes(gate))?gate:
@@ -457,13 +522,14 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   function sent(j,issue=null,createdTarget=null){
     return transaction(()=>{
       if(j.action==='new')issue=routes.candidate(j,createdTarget,issue);
-      change("UPDATE jobs SET status=?,sent=?,issue=? WHERE id=? AND status='sending'",issue?'failed':'sent',now(),issue,j.id);
+      const updated=change("UPDATE jobs SET status=?,sent=?,issue=? WHERE id=? AND status='sending'",issue?'failed':'sent',now(),issue,j.id);
+      if(updated&&issue&&j.action==='test')change("UPDATE test_runs SET state='blocked',issue=?,permit=NULL WHERE job=? AND state='dispatched'",issue,j.id);
     });
   }
   function waiting(){
     if(!q("SELECT 1 FROM jobs WHERE status IN "+active))return [];
     expire();
-    return all("SELECT jobs.* FROM jobs LEFT JOIN thread_routes p ON jobs.project=p.project AND jobs.source=p.source AND jobs.target=p.target AND jobs.box=p.box WHERE jobs.directOwner=0 AND jobs.status='sent' AND (jobs.channel='cli' OR (jobs.action IN ('new','verify','bind') AND p.state='verifying') OR (jobs.action IN ('ask','test') AND p.state='bound'))");
+    return all("SELECT jobs.* FROM jobs LEFT JOIN thread_routes p ON jobs.project=p.project AND jobs.source=p.source AND jobs.target=p.target AND jobs.box=p.box WHERE jobs.directOwner=0 AND jobs.status='sent' AND jobs.observed IS NULL AND (jobs.channel='cli' OR (jobs.action IN ('new','verify','bind') AND p.state='verifying') OR (jobs.action IN ('ask','test','deliver') AND p.state='bound'))");
   }
   function cliAlive(j){
     return !!q("SELECT 1 FROM jobs WHERE id=? AND source=? AND project=? AND target=? AND channel='cli' AND deadline>? AND status IN ('sending','sent')",j.id,j.source,j.project,j.target,now());
@@ -479,12 +545,28 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   function recordTrace(j){
     if(j.action==='test'&&j.channel==='cli'&&j.trace)change('INSERT OR IGNORE INTO cli_evidence(job,details) VALUES (?,?)',j.id,JSON.stringify(j.trace));
   }
-  const cliReady=()=>all("SELECT * FROM jobs WHERE directOwner=0 AND status='received' AND channel='cli' AND postState='waiting'");
-  function receive(j,body){
+  const postReady=()=>all("SELECT id,source FROM jobs WHERE directOwner=0 AND status='received' AND postState='waiting'");
+  function reviewReceipt(j,body){
+    const at=now();
+    if(!change("UPDATE jobs SET observed=? WHERE id=? AND source=? AND target=? AND status='sent' AND deadline>? AND observed IS NULL",at,j.id,j.source,j.target,at))return;
+    // Validate terminal evidence while its one-use ticket is live. Commit
+    // the verified numbers only after the model check and a final state check.
+    const channel=channels.get(j.id);
+    const proof=channel?.prepare?.(body.split(/\r?\n/,1)[0]);
+    const terminal=channel?.prepare?{accept:()=>!!proof&&proof()}:channel;
+    return ()=>receive(j,body,at,terminal);
+  }
+  function receive(j,body,at=now(),terminal=channels.get(j.id)){
     const received=transaction(()=>{
+      if(!q("SELECT 1 FROM jobs WHERE id=? AND source=? AND project=? AND target=? AND action=? AND status='sent' AND deadline>? AND (observed IS NULL OR (observed=? AND observed>?))",j.id,j.source,j.project,j.target,j.action,at,at,now()-35000))return 0;
+      if(j.action==='deliver'){
+        // Store candidates only in the local quarantine, never as a normal
+        // response. Record the receipt and its digest in a single transaction.
+        if(!drafts.stage(j,body)){issue(j.id,'invalid-delivery');return 0;}
+        body=null;
+      }
       if(j.action==='test'){
-        if(!q("SELECT 1 FROM jobs WHERE id=? AND source=? AND target=? AND status='sent' AND deadline>?",j.id,j.source,j.target,now()))return 0;
-        if(!require('./assignment.cjs').attest(sql,j,body,channels.get(j.id))){
+        if(!require('./assignment.cjs').attest(sql,j,body,terminal)){
           issue(j.id,'no-test-proof');
           return 0;
         }
@@ -494,7 +576,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
         expire();
         return 0;
       }
-      const accepted=change("UPDATE jobs SET body=?,received=?,status='received',notify=?,postState='waiting' WHERE id=? AND source=? AND target=? AND deadline>? AND status='sent'",body,now(),j.notify==='requested'?'sending':'off',j.id,j.source,j.target,now());
+      const accepted=change("UPDATE jobs SET body=?,received=?,status='received',notify=?,postState='waiting' WHERE id=? AND source=? AND target=? AND deadline>? AND status='sent'",body,at,j.notify==='requested'?'sending':'off',j.id,j.source,j.target,at);
       if(accepted&&j.channel==='cli'&&j.action==='test'&&require('./assignment.cjs').view(sql,j)?.result?.outcome==='passed')projectsApi.promote(j);
       if(accepted&&['new','verify','bind'].includes(j.action)){
         routes.confirm(j);
@@ -505,8 +587,10 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     return received;
   }
   function saveAfter(id,snapshot){
-    transaction(()=>{
-      if(change("UPDATE jobs SET post=?,postState=? WHERE id=? AND status='received' AND postState='waiting'",JSON.stringify(snapshot.google||null),snapshot.google?'done':'unknown',id))rounds.after(id);
+    return transaction(()=>{
+      const won=change("UPDATE jobs SET post=?,postState=? WHERE id=? AND status='received' AND postState='waiting'",JSON.stringify(snapshot.google||null),snapshot.google?'done':'unknown',id);
+      if(won)rounds.after(id);
+      return !!won;
     });
   }
   function estimates(){
@@ -516,7 +600,14 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     for(const k of ['short','long'])result[k]=estimate(items,m.current().google,m.settings(),k,now());
     return result;
   }
-  const issue=(id,reason)=>change("UPDATE jobs SET status='invalid',issue=? WHERE id=? AND status='sent'",reason,id);
+  function issue(id,reason){
+    if(!db.isTransaction)return transaction(()=>issue(id,reason));
+    if(change("UPDATE jobs SET status='invalid',issue=?,notify='suppressed' WHERE id=? AND (status='sent' OR (status='expired' AND ?))",reason,id,+(reason===require('./use-policy.cjs').code))){
+      change("UPDATE test_runs SET state='blocked',issue=?,permit=NULL WHERE job=? AND state='dispatched'",reason,id);
+      channels.get(id)?.stop();
+    }
+  }
+  const suppress=(id,reason)=>change("UPDATE jobs SET notify='suppressed',issue=? WHERE id=? AND notify='sending' AND status='received'",reason,id);
   const canNotify=(id)=>!!q("SELECT 1 FROM jobs WHERE id=? AND notify='sending' AND status='received' AND deadline>?",id,now());
   const notified=(id,ok)=>change("UPDATE jobs SET notify=? WHERE id=? AND notify='sending'",ok?'queued':'failed',id);
   function inspect(source){
@@ -530,10 +621,11 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     }
     return routes.inspect(source,token());
   }
-  return {root,brain,meter:m,cliAlive,cliReady,cliFail,recordTrace,projects,pairPlan:routes.pairPlan,setAlias:routes.setAlias,location:routes.location,checkNative:routes.checkNative,notSent:routes.notSent,serveTest,
+  return {root,brain,meter:m,cliAlive,postReady,suppress,cliFail,recordTrace,projects,pairPlan:routes.pairPlan,setAlias:routes.setAlias,location:routes.location,checkNative:routes.checkNative,notSent:routes.notSent,serveTest,
     inspect,inspection:routes.inspection,nextCheck:routes.nextCheck,finishCheck:routes.finishCheck,
     agenda:(source,depth,limit)=>{thread(source);return discussion.plan(m.view(),depth,limit);},
-    decide,autoConsult,autoTest,beforeSend,direct,consult,probe,review:rounds.review,finish:rounds.finish,discussion:(source,id)=>transaction(()=>{expire();thread(source);return rounds.report(source,id);}),
+    decide,autoConsult,autoTest,autoDeliver,delivery:drafts.settings,candidate,resolveDelivery,workItems,
+    beforeSend,direct,consult,probe,reviewReceipt,review:rounds.review,finish:rounds.finish,discussion:(source,id)=>transaction(()=>{expire();thread(source);return rounds.report(source,id);}),
     status,read,submit,planTest,assignTest,cancel,collect,late,bind,createProject,verify,approve,start,pulse,pending,claim,sent,waiting,receive,saveAfter,estimates,canNotify,notified,issue,online,close};
 }
 module.exports={openStore,area};
