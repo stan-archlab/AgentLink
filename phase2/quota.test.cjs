@@ -81,6 +81,10 @@ test('查询失败或敏感的额外字段不会泄漏到结果',async()=>{
   assert.ok(sample.gemini);assert.ok(!JSON.stringify(sample).includes('private'));
   assert.equal(await query(async()=>{throw Error('private');}),null);
   assert.equal(await query(async()=>JSON.stringify({...raw,num_turns:1})),null);
+  const notes=[];
+  assert.equal(await query(async()=>{throw Object.assign(Error('private'),{code:'ETIMEDOUT'});},x=>notes.push(x)),null);
+  assert.equal(await query(async()=>{throw Error('private');},x=>notes.push(x)),null);
+  assert.deepEqual(notes,['timeout']);
 });
 test('10% 先告警，5% 先问，周额度 1% 即使 5h 充足也按周处理',()=>{
   const h=assess(parse(usage(.10,.52),at),defaultPolicy,at);

@@ -89,9 +89,18 @@ function meter(db,now=Date.now,onPause=()=>{}){
   }
   function view(){
     const r=get(),p=cfg(r),s=JSON.parse(r.payload)||{},at=now(),h=holds(r,s,p,at);
-    const c=withHold(codexView(s.codex,p,at,r.lastPlan),h.codex);
+    // Only diagnostic labels are exposed. Holds and authorization use the
+    // actual observations and remain independent of these labels.
+    function describe(v,key){
+      const data=s[key];
+      if(!data)v.reading=s.issues?.[key]==='timeout'?'timeout':'unavailable';
+      else if(at-data.at>sampleTtl||v.missing.some(w=>data[v.group]?.[w]?.reset!=null&&data[v.group][w].reset<=at))v.reading='expired';
+      else v.reading=v.missing.length||!Object.values(v.windows).some(b=>b.pct!==null)?'incomplete':'ok';
+      return withHold(v,h[v.group]);
+    }
+    const c=describe(codexView(s.codex,p,at,r.lastPlan),'codex');
     const other=p.group==='gemini'?'3p':'gemini';
-    const g=group=>withHold(assess(s.google,{...p,group},at),h[group]);
+    const g=group=>describe(assess(s.google,{...p,group},at),'google');
     const alt=g(other);
     return {policy:p,pausePct,x:news.view(xCache(),p.xMonitor,at),checked:r.checked,done:r.done,google:g(p.group),codex:c,
       lastPlan:r.lastPlan,lastPlanChange:JSON.parse(r.planChange),googleOther:s.google||alt.paused?alt:null};
@@ -114,7 +123,7 @@ function meter(db,now=Date.now,onPause=()=>{}){
       return {desktop:p.desktopAlert,xEvent,alerts:[]};
     }catch(e){db.exec('ROLLBACK');throw e;}
   }
-  function record(snapshot,token=0,onlyCodex=false,hostToken=0){
+  function record(snapshot,token=0,onlyCodex=false,hostToken=0,fromReceiver=false){
     const alerts=[];
     db.exec('BEGIN IMMEDIATE');
     try{
@@ -133,6 +142,18 @@ function meter(db,now=Date.now,onPause=()=>{}){
         return s;
       }
       const google=onlyCodex?(previous.google??null):accept('google'),codex=accept('codex');
+      if(fromReceiver){
+        // Include callers who joined an active background read. The host
+        // watermark covers only requests made by the time Codex answered.
+        // A failed read ends the wait, never schedules a retry.
+        if(!onlyCodex)token=r.want;
+        const pending=codexPending();
+        const covered=codex&&Number.isFinite(snapshot.codex?.at)?snapshot.codex.at:pending;
+        hostToken=Math.max(hostToken,Math.min(pending,covered));
+      }
+      const issues={};
+      if(!google&&(onlyCodex?previous:snapshot).issues?.google==='timeout')issues.google='timeout';
+      if(!codex&&snapshot.issues?.codex==='timeout')issues.codex='timeout';
       const plan=codex?.plan&&codex.plan!=='unknown'?codex.plan:r.lastPlan;
       const planChange=plan&&r.lastPlan&&plan!==r.lastPlan?{from:r.lastPlan,to:plan,at}:null;
       if(planChange){
@@ -140,7 +161,7 @@ function meter(db,now=Date.now,onPause=()=>{}){
         db.exec("DELETE FROM alert_states WHERE bucket LIKE 'codex/%'");
       }
       db.prepare('UPDATE meter SET payload=?,checked=?,lastPlan=?,planChange=?,done=max(done,?) WHERE id=1')
-        .run(JSON.stringify({google,codex}),onlyCodex?r.checked:at,plan,planChange?JSON.stringify(planChange):r.planChange,token);
+        .run(JSON.stringify({google,codex,issues}),onlyCodex?r.checked:at,plan,planChange?JSON.stringify(planChange):r.planChange,token);
       const other=opts.group==='gemini'?'3p':'gemini';
       const views=[codexView(codex,opts,at,plan),assess(google,opts,at),assess(google,{...opts,group:other},at)];
       for(const v of views){
@@ -175,14 +196,20 @@ function meter(db,now=Date.now,onPause=()=>{}){
     }catch(e){db.exec('ROLLBACK');throw e;}
   }
   function request(){
-    return db.prepare('UPDATE meter SET want=want+1 WHERE id=1 RETURNING want').get().want;
+    // One outstanding sample per channel, even across separate clients.
+    // Atomically join an in-flight read, never a completed one.
+    return db.prepare('UPDATE meter SET want=max(want,done+1) WHERE id=1 RETURNING want').get().want;
   }
   // A sandboxed client may not be able to initialize the app-server's
   // SQLite state. Ask the running receiver for usage only, never a prompt.
   const codexDone=()=>Number(option('host-done')||0);
   function requestCodex(){
-    return db.prepare("INSERT INTO meter_event(kind,detail) VALUES('host-want','1') "+
-      "ON CONFLICT(kind) DO UPDATE SET detail=CAST(detail AS INTEGER)+1 RETURNING CAST(detail AS INTEGER) AS n").get().n;
+    // A later caller may arrive after Codex answered but before Google did.
+    // Retain its request time even when sharing the same receiver cycle.
+    return db.prepare("INSERT INTO meter_event(kind,detail) VALUES('host-want',"+
+      "max(?,1+coalesce((SELECT CAST(detail AS INTEGER) FROM meter_event WHERE kind='host-done'),0))) "+
+      "ON CONFLICT(kind) DO UPDATE SET detail=max(CAST(detail AS INTEGER),CAST(excluded.detail AS INTEGER)) "+
+      "RETURNING CAST(detail AS INTEGER) AS n").get(now()).n;
   }
   function codexPending(){
     const want=Number(option('host-want')||0);
@@ -193,6 +220,7 @@ function meter(db,now=Date.now,onPause=()=>{}){
     return r.want>r.done||!!(active&&(!r.checked||now()-r.checked>=cfg(r).pollSeconds*1000));
   }
   return {request,requestCodex,codexDone,codexPending,generation,xDue,recordNews,due,view,configure,record,
-    recordCodex:(codex,hostToken)=>record({codex},0,true,hostToken),takePlanChange,wanted:()=>get().want,settings:()=>cfg(get()),current:()=>JSON.parse(get().payload)||{}};
+    recordWorker:(snapshot,hostToken,onlyCodex=false)=>record(snapshot,0,onlyCodex,hostToken,true),
+    recordCodex:(codex,hostToken,issue)=>record({codex,issues:{codex:issue}},0,true,hostToken),takePlanChange,wanted:()=>get().want,settings:()=>cfg(get()),current:()=>JSON.parse(get().payload)||{}};
 }
 module.exports={meter};

@@ -57,8 +57,8 @@ async function main(){
       const p=arg==='on'||arg==='off'?store.meter.configure({autoDelegate:arg==='on'}):store.meter.settings();
       return {autoDelegate:p.autoDelegate,scope:'local-user',requiresPairing:true};
     }
-    function recordHost(sample){
-      const changes=store.meter.recordCodex(sample);
+    function recordHost(sample,issue){
+      const changes=store.meter.recordCodex(sample,0,issue);
       if(changes.desktop&&(changes.alerts.length||changes.planChange)){
         try{require('./alert.cjs').desktop(changes);}catch{}
       }
@@ -72,12 +72,13 @@ async function main(){
         while(store.meter.codexDone()<token&&Date.now()-started<30000&&store.online())await sleep(250);
         completed=store.meter.codexDone()>=token;
       }else{
-        const sample=(await require('./readers.cjs').readCodex(config))?.codex??null;
-        recordHost(sample);
-        completed=!!sample;
+        const data=await require('./readers.cjs').readCodex(config);
+        recordHost(data?.codex??null,data?.issue);
+        completed=true;
       }
       const {codex,pausePct}=store.meter.view();
-      return {refreshed:completed&&codex.checked>=started&&Object.values(codex.windows).some(w=>w.pct!=null),
+      const refreshState=completed?'completed':store.online()?'timeout':'offline';
+      return {refreshState,refreshed:completed&&codex.checked>=started&&Object.values(codex.windows).some(w=>w.pct!=null),
         transport:receiver?'receiver':'app-server',pausePct,codex:detail({codex}).codex};
     }
     if(op==='codex-quota')return await refreshHost();
@@ -223,7 +224,9 @@ async function main(){
       const online=store.online(),refreshed=online&&!!token&&result.done>=token;
       const estimates=refreshed&&!result.codex.paused&&!result.google.paused&&!result.google.missing.length?store.estimates():null;
       const workload=refreshed||result.codex.paused||result.google.paused?store.planWork(source,result):{mode:'local',reason:online?'refresh-quota':'offline'};
-      const response={online,refreshed,quota:result,estimates,workload};
+      // A completed receiver operation is not proof of a usable reading.
+      const refreshState=refreshed?'completed':!online||!token?'offline':'timeout';
+      const response={online,refreshed,refreshState,quota:result,estimates,workload};
       return refreshed?report(response):response;
     }
     if(op==='location'){

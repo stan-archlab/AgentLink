@@ -147,6 +147,59 @@ test('只在主动查询和进行中的任务按需刷新，空闲不产生轮�
   assert.equal(m.due(true),true);assert.equal(m.due(false),false);
 });
 
+test('第二个聊天在一次 18 秒查询期间加入，不排第二个 18 秒的队，不复用已完成的查询',t=>{
+  const {m,advance,sample}=setup(t);
+  const first=m.request();
+  const running=m.wanted();
+  advance(1000);
+  const second=m.request();
+  advance(17000);
+  m.record(sample(),running);
+  assert.equal(m.view().done,first);
+  assert.equal(m.view().done,second);
+  assert.equal(m.due(false),false);
+  const next=m.request();
+  assert.equal(next,first+1);
+  m.record({},next);
+  assert.equal(m.view().google.checked,null);
+  assert.equal(m.due(false),false);
+  assert.equal(m.request(),next+1);
+});
+test('并发的主控查询共享未完成的请求，空回包结束等待且不解除暂停，不代领双端查额',t=>{
+  const {m,advance,sample}=setup(t);
+  m.record(sample('plus',.9,.8,99));
+  const full=m.request(),first=m.requestCodex();
+  advance(2000);
+  const second=m.requestCodex();
+  m.recordWorker({codex:null},first,true);
+  assert.equal(m.codexDone(),second);
+  assert.equal(m.codexPending(),0);
+  assert.equal(m.view().codex.paused,true);
+  assert.ok(m.view().done<full);
+  assert.ok(m.requestCodex()>second);
+});
+test('区分上游超时、无读数、过期和成功，诊断信息不保存原始报错',t=>{
+  const {m,advance,sample}=setup(t);
+  const s=sample();
+  m.record({...s,google:null,issues:{google:'timeout'}});
+  assert.equal(m.view().google.reading,'timeout');
+  assert.equal(m.view().codex.reading,'ok');
+  m.record({issues:{google:'private',codex:'timeout'}});
+  assert.equal(m.view().codex.reading,'timeout');
+  assert.equal(m.view().google.reading,'unavailable');
+  assert.ok(!JSON.stringify(m.current()).includes('private'));
+  m.recordCodex(sample().codex);
+  assert.equal(m.view().google.reading,'unavailable');
+  assert.equal(m.view().codex.reading,'ok');
+  const incomplete=sample();delete incomplete.google.gemini.weekly;
+  m.record(incomplete);
+  assert.equal(m.view().google.reading,'incomplete');
+  m.record(sample());
+  assert.equal(m.view().google.reading,'ok');
+  advance(90001);
+  assert.equal(m.view().google.reading,'expired');
+  assert.equal(m.view().codex.reading,'expired');
+});
 test('额度有数值但缺刷新字段时仍可保存，重复样本不重发预警',t=>{
   const {m,sample}=setup(t);const item=sample('promax',.08,.8,12);
   delete item.google.gemini['5h'].reset;

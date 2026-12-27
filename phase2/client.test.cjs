@@ -52,6 +52,53 @@ test('CLI 在 95 秒后只申请一次读数，等待期间零入队，更新后
     assert.equal(store.status(config.codex).jobs.length,1);
   }finally{clearInterval(worker);}
 });
+test('后台刷新期间，稍后发起的双端和主控查询复用同一次读数，结束后空闲不补查',async t=>{
+  let time=1800000000000;
+  const {store,config}=localBalance(t,()=>time);
+  let waiting=true,full,host,reads=0;
+  const worker={...store,waiting:()=>waiting?[{channel:'cli'}]:[]};
+  const api={quota:async()=>{
+    reads++;
+    time+=1000;
+    const second=openStore(config,()=>time);
+    try{
+      full=second.meter.request();
+      host=second.meter.requestCodex();
+    }finally{second.close();}
+    time+=17000;
+    const b={fraction:.7};
+    return {google:{at:time,gemini:{'5h':b,weekly:b}},codex:{at:time,plan:'pro',codex:{weekly:b}}};
+  }};
+  await tick(worker,api);
+  const result=store.meter.view();
+  assert.equal(result.done,full);
+  assert.equal(store.meter.codexDone(),host);
+  assert.equal(result.google.reading,'ok');assert.equal(result.codex.reading,'ok');
+  waiting=false;await tick(worker,api);
+  assert.equal(reads,1);assert.equal(store.meter.codexPending(),0);
+  assert.equal(store.status(config.codex).jobs.length,0);
+});
+test('主控读数采集后才到的新查询，不能由先前样本完成',async t=>{
+  let time=1800000000000;
+  const {store}=localBalance(t,()=>time);
+  store.meter.request();
+  const first=store.meter.requestCodex();
+  let later;
+  const api={quota:async()=>{
+    time+=1000;
+    const codex={at:time,plan:'pro',codex:{weekly:{fraction:.8}}};
+    time+=2000;
+    later=store.meter.requestCodex();
+    time+=15000;
+    return {codex};
+  },account:async()=>({codex:{at:time,plan:'pro',codex:{weekly:{fraction:.02}}}})};
+  await tick(store,api);
+  assert.ok(store.meter.codexDone()>=first);
+  assert.ok(store.meter.codexDone()<later);
+  assert.equal(store.meter.codexPending(),later);
+  await tick(store,api);
+  assert.equal(store.meter.codexDone(),later);assert.equal(store.meter.view().codex.paused,true);
+});
 test('已有组件只读 Codex 额度，受限客户端不启动子服务、不触发 Google、不发消息',async t=>{
   const {snapshot,store,config}=localBalance(t);
   config.exe=path.join(config.root,'codex.exe');
@@ -61,7 +108,8 @@ test('已有组件只读 Codex 额度，受限客户端不启动子服务、不�
   snapshot({at:Date.now()-3000});store.meter.configure({desktopAlert:false});
   const prev=store.meter.view().google.checked;
   let calls=0,google=0,problem,busy=false;
-  const api={account:async()=>{calls++;return calls===2?null:{at:Date.now(),plan:'pro',codex:{weekly:{fraction:calls===1?.02:.75}}};},
+  const api={account:async()=>{calls++;return calls===2?{codex:null,issue:'timeout'}:
+      {codex:{at:Date.now(),plan:'pro',codex:{weekly:{fraction:calls===1?.02:.75}}}};},
     quota:async()=>{google++;return {};}};
   const query=async()=>JSON.parse((await run(process.execPath,['--no-warnings',path.join(config.root,'client.cjs'),'codex-quota'],
     {cwd:config.root,windowsHide:true,timeout:5500,env:{...process.env,CODEX_THREAD_ID:config.codex}})).stdout);
@@ -73,6 +121,7 @@ test('已有组件只读 Codex 额度，受限客户端不启动子服务、不�
   try{
     const first=await query();assert.equal(first.refreshed,true);assert.equal(first.codex.paused,true);
     const empty=await query();assert.equal(empty.refreshed,false);assert.equal(empty.codex.paused,true);
+    assert.equal(empty.codex.reading,'timeout');assert.equal(empty.refreshState,'completed');
     assert.equal((await query()).codex.paused,false);
     assert.equal(problem,undefined);assert.equal(calls,3);assert.equal(google,0);
     assert.equal(store.meter.view().google.checked,prev);assert.equal(store.status(config.codex).jobs.length,0);
@@ -278,7 +327,8 @@ test('安装布局下从环境识别线程，命令行只取本线程结果，�
   const run=(args,id=config.codex)=>JSON.parse(execFileSync(process.execPath,['--no-warnings',path.join(root,'client.cjs'),...args],
     {cwd:root,windowsHide:true,stdio:'pipe',env:{...process.env,CODEX_THREAD_ID:id}}));
   assert.equal(run(['status']).online,false);
-  assert.equal(run(['quota']).estimates,null);
+  const offline=run(['quota']);
+  assert.equal(offline.estimates,null);assert.equal(offline.refreshState,'offline');
   assert.throws(()=>run(['status'],''));
   let delivered;
   const api={quota:async()=>({google:{at:Date.now(),gemini:{'5h':{fraction:.9,reset:null},weekly:{fraction:.8,reset:null}}}}),sendAg:async x=>{delivered=x;},notifyCodex:async()=>{}};
@@ -430,7 +480,7 @@ test('用户入口实时识别 Plus 升降级，变化只报一次且不覆盖�
   worker.start();
   const timer=setInterval(()=>tick(worker,api),50);
   t.after(()=>{clearInterval(timer);worker.close();fs.rmSync(root,{recursive:true,force:true});});
-  const check=async()=>{const r=await run('quota');assert.ok(r.refreshed);return r.quota;};
+  const check=async()=>{const r=await run('quota');assert.ok(r.refreshed);assert.equal(r.refreshState,'completed');return r.quota;};
   assert.deepEqual((await check()).codex.enabled,['5h','weekly']);
   plan='promax';const upgraded=await check();
   assert.deepEqual(upgraded.codex.enabled,['weekly']);
@@ -441,6 +491,7 @@ test('用户入口实时识别 Plus 升降级，变化只报一次且不覆盖�
   assert.equal(unavailable.lastPlan,'promax');
   assert.equal(unavailable.codex.plan,'unknown');
   assert.equal(unavailable.codex.level,'unknown');
+  assert.equal(unavailable.codex.reading,'unavailable');
   plan='plus';const back=await check();
   assert.equal(back.codex.level,'low');assert.equal(back.planChange.to,'plus');
   assert.equal(alerts.filter(x=>x.alerts.some(b=>b.group==='codex'&&b.window==='5h')).length,2);

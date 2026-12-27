@@ -48,8 +48,11 @@ function parse(raw,at=Date.now()){
   }
   return seen.size?r:null;
 }
-async function query(read){
-  try{return parse(JSON.parse(await read()));}catch{return null;}
+async function query(read,onIssue){
+  try{return parse(JSON.parse(await read()));}catch(e){
+    if(e?.code==='ETIMEDOUT')onIssue?.('timeout');
+    return null;
+  }
 }
 const digest='23a63ac81eac53b55b62f41638b684a38c80a961a875999e71a14279e6e338582264a270c1fa09871006522839c3af8dd1e22a980f14e6e6728c90fced14bb2c';
 function cliExecutable(project,home){
@@ -81,7 +84,12 @@ function officialReader(project){
     const {exe:file,env}=await verified();
     return new Promise((resolve,reject)=>{
       const child=execFile(file,['usage','--json'],{env,cwd:path.dirname(file),shell:false,windowsHide:true,
-        timeout:22000,maxBuffer:524288,encoding:'utf8'},(e,out)=>e?reject(Error('quota-unavailable')):resolve(out));
+        timeout:22000,maxBuffer:524288,encoding:'utf8'},(e,out)=>{
+        if(!e)return resolve(out);
+        const failure=Error('quota-unavailable');
+        if(e.killed&&e.signal==='SIGTERM'&&e.code==null)failure.code='ETIMEDOUT';
+        reject(failure);
+      });
       child.stdin.on('error',()=>{});child.stdin.end();
     });
   };

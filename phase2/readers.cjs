@@ -26,13 +26,13 @@ async function readCodex(config,sources=[],includeUsage=true){
     const p=spawn(config.exe,['app-server','--listen','stdio://'],{cwd:config.project,windowsHide:true,env,stdio:['pipe','pipe','ignore']});
     const rl=createInterface({input:p.stdout});
     let quota,awaiting=Number(includeUsage)+keys.length;
-    const t=setTimeout(()=>finish(),17000);
+    const t=setTimeout(()=>finish('timeout'),17000);
     let done=false;
-    function finish(){
+    function finish(issue){
       if(done)return;
       done=true;clearTimeout(t);rl.close();p.stdin.end();
       if(p.exitCode===null)setTimeout(()=>{if(p.exitCode===null&&!p.killed)p.kill();},1800).unref();
-      resolve({codex:quota??null,origins});
+      resolve({codex:quota??null,origins,issue:quota?undefined:issue});
     }
     const emit=o=>p.stdin.write(JSON.stringify(o)+'\n');
     p.once('error',()=>finish(null));p.once('close',()=>finish(null));p.stdin.on('error',()=>finish(null));
@@ -62,14 +62,16 @@ async function readCodex(config,sources=[],includeUsage=true){
 function readers(config){
   const source=officialReader(config.project);
   return async(sources=[])=>{
-    const [google,data]=await Promise.all([query(source),readCodex(config,sources)]);
-    return {google,codex:data?.codex??null,origins:data?.origins};
+    const issues={};
+    const [google,data]=await Promise.all([query(source,x=>{issues.google=x;}),readCodex(config,sources)]);
+    if(data?.issue)issues.codex=data.issue;
+    return {google,codex:data?.codex??null,origins:data?.origins,issues};
   };
 }
 async function assertSource(config,source,onUsage){
   if(!require('./routing.cjs').uuid(source))return;
   const data=await readCodex(config,[source],!!onUsage);
-  onUsage?.(data?.codex??null);
+  onUsage?.(data?.codex??null,data?.issue);
   const v=data?.origins?.get(source);
   if(!v||v.id!==source)return;
   if(v.restricted)throw Object.assign(Error(policy.code),{code:policy.code});
