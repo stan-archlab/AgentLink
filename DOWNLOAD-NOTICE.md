@@ -1,0 +1,39 @@
+# AgentLink 4.3 下载前须知 · Before you download
+
+> [!WARNING]
+> **仅限个人非商业使用。禁止一切与 Anthropic 相关的使用。**  
+> **Personal non-commercial use only. All Anthropic-related use is prohibited.**
+
+下载、安装或接入任何服务前，请阅读随本版本发布的 [许可全文](LICENSE)，特别是第三条的禁止范围和第五条的责任限制。用途不符合时，请勿下载或使用。
+
+## 哪些使用被禁止
+
+- Anthropic 及其关联方使用，或由他人代办、为其利益使用。
+- 在 Claude、Claude Code 或任何相关产品中使用。通过第三方平台、云服务、代理、转接、兼容接口或自动切换模型也包括在内。
+- 把本软件的受保护代码、文档或测试交给这些系统处理，或用于相关训练、微调、蒸馏、评测和改进。
+
+一般商用授权不解除这项禁令。其他商业、组织使用和再分发也需要另行书面授权。适用法律不得排除的权利和托管平台条款要求授予的权利保留。本许可不追溯改变旧版本已授予的权利。
+
+## 识别、误判与责任限制
+
+**命中后，AgentLink 拒绝本次操作或拒收结果，返回 `anthropic-restricted`。不会因触发限制而删除、加密或损坏文件，也不会永久锁定设备。**
+
+程序只根据本机可见的宿主标识、路由设置和接口返回的模型信息判断。标识可能过时或缺失，代理可能隐藏模型，自动路由也可能在交题后才选定模型。因此会有误判和漏判。未拦截不等于许可。已发出的内容和已消耗的额度可能无法撤回。请在派发前核实实际服务方和回退模型。
+
+误判时请暂停任务，先核对当前宿主和模型设置，确认用途符合许可后再操作。不要重复发送已派发的任务。报告问题时请只提供版本、操作名称和错误码，切勿上传密钥、配置或聊天内容。
+
+**软件按现状提供。在法律允许的最大范围内，权利人及贡献者不对误判、漏判、操作中断或无法使用造成的损失承担责任。法律不得排除或限制的责任除外。**
+
+## English
+
+Read [the license](LICENSE), especially sections 3 and 5, before downloading, installing or connecting a service. Do not download or use the software for a prohibited purpose.
+
+- No use by, on behalf of or for the benefit of Anthropic or its affiliates. This includes Claude, Claude Code and related products, even through third-party platforms, cloud providers, proxies, relays, compatible APIs or automatic model routing.
+- Do not supply protected code, documentation or tests to these systems or use AgentLink for their training, fine-tuning, distillation, evaluation or improvement.
+- Commercial, organizational and redistribution rights are reserved. General commercial permission does not remove this prohibition. Mandatory legal and hosting-platform rights and earlier license grants remain intact.
+
+**AgentLink refuses the operation or rejects the result with `anthropic-restricted`. It does not delete, encrypt or damage files or permanently lock a device in response to detection.** Checks rely on locally visible host signals, routing settings and reported model details. False positives, missed detections and identification after dispatch are possible. Hidden or dynamic routes can escape detection. Lack of detection grants no permission. Dispatched content and quota use may be irreversible.
+
+Check the actual provider and fallbacks before dispatch. If a refusal appears incorrect, pause and verify your host, model and permitted use. Do not resend dispatched tasks. Report only the version, operation and error code. Never post keys, settings or chat content.
+
+**Provided as is. To the maximum extent permitted by law, rights holders and contributors disclaim liability for incorrect or missed detection, interruption or inability to use the software. Nonwaivable liability remains.**

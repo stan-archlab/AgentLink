@@ -1,35 +1,72 @@
-AgentLink 个人非商业使用许可 1.0
-AgentLink Personal Non-Commercial License 1.0
+AgentLink 个人非商业使用许可 1.1
+AgentLink Personal Non-Commercial License 1.1
 
 Copyright (c) 2026 AgentLink contributors
 保留所有未明确授予的权利，包括商业授权权利。
 
+下载和使用前请注意
+
+仅限个人非商业使用。禁止一切与 Anthropic 有关的使用，包括 Claude、Claude Code、第三方转接、训练和评测。请特别阅读第三条和第五条。程序识别到受限路径时会拒绝本次操作。识别可能误判或漏判，不提供可用性保证。责任限制只在法律允许的范围内有效。
+
+Personal non-commercial use only. All Anthropic-related use is prohibited, including Claude, Claude Code, third-party relays, training and evaluation. Read sections 3 and 5 before use. Detection may be incomplete or incorrect. Liability limits apply only where permitted by law.
+
 一、许可范围
 
-在符合本许可的条件下，权利人授予自然人一项免费的、非独占的、不可转让、不可转授权的许可。你可以为自己的个人非商业目的，在自己控制的设备上下载、安装、运行、研究、修改本软件并保留必要的私人备份。使用或修改时须保留本许可和版权声明。
+在符合本许可全部条件的前提下，权利人授予自然人一项免费的、非独占的、不可转让、不可转授权的许可。你可以为自己的个人非商业目的，在自己控制的设备上下载、安装、运行、研究、修改本软件并保留必要的私人备份。使用或修改时须保留本许可、下载须知和版权声明。本许可适用于随附本许可的版本，不追溯更改此前已依其他许可取得的权利。
 
 个人非商业用途包括个人学习、私人实验和不以获利为目的的个人项目。通过本软件代雇主、组织、客户或其他人工作，或将本软件用于经营、获利或商业服务，不属于本许可范围。
 
-二、另行授权
+二、另行授权及平台权利
 
-除适用法律规定的例外或下文明确保留的平台权利外，下列行为均需事先取得相关权利人的书面许可。
+下列行为均需事先取得相关权利人的书面许可。一般商业、组织或分发授权均不解除第三条的禁止。
 
 1. 将本软件或其修改版用于商业活动，包括出售、出租、收费代装、提供付费服务、作为收费产品的一部分，或以其支持商业运营。
 2. 公司、学校、机构、团队及其他组织在内部部署、使用或提供本软件。
 3. 公开或向他人分发、转授权、托管供他人使用本软件或其修改版，包括重新打包和提供镜像下载。
 
-欢迎分享原始项目链接。若项目在允许查看和派生仓库的平台公开，本许可不限制该平台条款要求授予的站内查看、复制及派生等权利。此类平台权利不当然包含商业使用许可。适用法律赋予、且不能通过协议排除的权利不受本许可限制。
+欢迎分享原始项目链接。包括第三条在内的所有条款，均不限制适用法律赋予且不能通过协议排除的权利，也不撤销托管平台条款要求授予平台及其用户的权利，包括按平台条款在站内查看、复制及派生仓库。平台权利不自动授予其他用途的许可。
 
-三、第三方服务及输出
+三、禁止一切与 Anthropic 相关的使用
+
+在权利人有权限制的范围内，本条适用于本软件及其代码、文档、测试、修改版和衍生部分，涵盖直接、间接、个人、非商业及商业使用。第一、二条不得解释为允许以下任何行为。
+
+1. Anthropic, PBC、Anthropic Ireland, Limited 及其母公司、子公司、关联方、受其控制或同受控制的实体使用本软件。禁止其员工、代理人、承包商及任何其他人为上述主体、代表上述主体或为其利益而使用、获取、提供或处理本软件。
+2. 将本软件用于、接入、嵌入、提供给或配合任何 Anthropic 相关的产品、服务、模型、平台、工具或衍生系统使用。包括但不限于 Claude 系列、Claude Code、桌面端、应用、代理、API、SDK、插件和托管模型。无论通过何种接口、第三方平台、云服务、网关、转接、代理、兼容层、重命名或多模型路由，均适用本条。
+3. 向上述主体或系统提交本软件的任何受保护部分，包括用作提示词、上下文、检索资料、审查对象、数据集或测试样本。不得使用本软件为其开发、训练、微调、蒸馏、评测、基准测试、验证或改进任何模型、产品或服务。
+4. 为实施或协助上述行为而移除、规避或关闭限制，隐匿实际使用者或模型，或通过他人、修改版及其他方式间接实施。程序未识别、未拦截、未显示提示或已获一般商业授权，均不构成对上述用途的授权。
+
+四、第三方服务及输出
 
 本许可仅适用于权利人有权许可的 AgentLink 代码和文档。第三方软件、服务、模型、账号和商标受各自条款约束。本许可不提供第三方服务的账号、额度或授权，也不因使用本软件而主张你输入的资料或产生的输出归本项目所有。
 
-四、终止及责任
+五、终止、风险与责任限制
 
-违反本许可时，你根据本许可取得的权利终止。除依法或依平台条款仍可行使的权利外，请停止未经许可的使用。在适用法律允许的最大范围内，软件按现状提供，不提供明示或默示担保。权利人及贡献者不对因使用或无法使用本软件产生的损失负责。法律不得排除或限制的责任除外。
+违反本许可时，你依本许可取得的权利终止。除依法或依平台条款仍可行使的权利外，请停止未经许可的使用。
+
+程序依据可见的宿主或路由标识作出判断，可能误判、漏判或在任务发出后才识别。命中时程序会拒绝相关操作或拒收结果。该限制本身不会删除、加密或损坏你的文件。已发出的请求可能无法撤回，第三方扣减的额度可能无法恢复。请自行核实实际服务方并保留备份。
+
+在适用法律允许的最大范围内，软件按现状提供，不提供明示或默示担保。权利人及贡献者对使用、无法使用、误判、漏判、拒绝运行或中断任务造成的损失不承担责任。法律不得排除或限制的责任除外，包括依法不能免除的人身损害责任及因故意或重大过失造成财产损失的责任。
 
 如需商业使用、组织使用或再分发，请通过原始项目维护者公布的渠道另行取得书面许可。没有收到许可不代表授权。中文正文为准。
 
-English summary (the Chinese terms above control)
+English terms (the Chinese text controls)
 
-Individuals may privately use, study, modify and back up AgentLink for personal, non-commercial purposes with the license and copyright notices intact. Commercial use, use for an employer or client, organizational use, redistribution and hosting for others require separate prior written permission. Statutory exceptions and rights required by the hosting platform's terms remain intact. Third-party terms apply independently. The software is provided as is, without warranties or liability to the extent permitted by law. All other rights are reserved.
+1. Scope. Subject to all terms, an individual receives a free, nonexclusive, nontransferable and nonsublicensable license to download, install, run, study, modify and privately back up AgentLink on devices they control solely for personal, non-commercial purposes. Keep the license, download notice and copyright intact. Examples include personal learning and private experiments. This license applies to versions distributed with it and does not retroactively change earlier grants.
+
+2. Other rights. Commercial use, sales, rentals, paid installation or services, use for employers or clients, organizational or team use, redistribution, sublicensing, mirroring and hosting for others require separate prior written permission. General permission for such activities does not lift section 3. Sharing the original project link is welcome. All terms, including section 3, preserve nonwaivable rights and the rights the hosting platform's terms require for the platform and its users, including in-service viewing, copying and forking. These rights do not by themselves authorize other uses.
+
+3. Anthropic prohibition. To the extent the rights holders may restrict them, the following activities are prohibited for the software, its code, documentation, tests, modifications and derivative portions, directly or indirectly, for any purpose, including personal or non-commercial purposes.
+
+   a. Use by Anthropic, PBC, Anthropic Ireland, Limited, their parents, subsidiaries, affiliates and entities under their control or common control. Employees, agents, contractors and other persons may not obtain, process, supply or use it for, on behalf of or for the benefit of these parties.
+
+   b. Use in, with, through or for any Anthropic-related product, service, model, platform, tool or derivative system, including Claude, Claude Code, desktop and other applications, agents, APIs, SDKs, plugins and hosted models. This includes third-party platforms, cloud providers, gateways, relays, proxies, compatibility layers, rebranding and multi-model routers.
+
+   c. Submitting protected portions to these parties or systems, including in prompts, context, retrieval, code review, datasets and test samples. Using the software for their development, training, fine-tuning, distillation, evaluation, benchmarking, validation or improvement is prohibited.
+
+   d. Evading or disabling restrictions, disguising users or models or using other people or modified copies to perform or facilitate these activities. Lack of detection, a missing warning and general commercial permission grant no exception.
+
+4. Third parties. This license covers only material the rights holders may license. Separate terms govern third-party products, accounts, models and trademarks. No third-party account, quota or permission is supplied. This license claims no ownership of your inputs or outputs.
+
+5. Termination, risks and liability. Breach terminates the rights granted by this license. Stop unauthorized use. Detection uses visible host and route identifiers and can result in false positives, missed detections or late refusal after dispatch. Rejection itself does not erase, encrypt or damage files. Requests and quota usage may be irreversible. Verify your route and keep backups. To the maximum extent allowed by law, the software is provided as is without warranties. The rights holders and contributors disclaim liability for losses from use, inability to use, incorrect detection, refusal or interruption. No liability that applicable law prohibits excluding or limiting is excluded, including applicable liability for personal injury or property damage caused intentionally or by gross negligence.
+
+Contact the original project maintainers for separate written permission. Silence does not grant permission. All other rights are reserved.
