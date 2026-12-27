@@ -5,7 +5,7 @@ const {DatabaseSync}=require('node:sqlite');
 const {meter}=require('./monitor.cjs');
 const discussion=require('./discussion.cjs');
 const delivery=require('./delivery.cjs');
-const {estimate,delta}=require('./quota.cjs');
+const {estimate,delta,sampleTtl}=require('./quota.cjs');
 const {inbox,readReply}=require('./receipt.cjs');
 const {migrate,routing,uuid,check,active,realPath}=require('./routing.cjs');
 const keyOk=x=>typeof x==='string' && /^[a-f0-9]{16}$/.test(x);
@@ -74,13 +74,29 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     delivery.schema(db);
     require('./assignment.cjs').schema(db);
   });
-  const m=meter(db,now);
+  const m=meter(db,now,onPause);
   const drafts=delivery.deliveries(sql,m,now);
   const routes=routing(sql,here,now,config.home);
   const projectsApi=require('./project.cjs').projectRoutes(sql,here,now,config.home,routes.proposed);
   const {thread}=routes;
   const rounds=discussion.discussionStore(sql,here,now,m,owned,checkBudget);
   const cols='id,source,target,status,created,deadline,notify,sent,received,issue,kind,chain,prior,action,postState,supersededBy,channel';
+  // Called in the same transaction as the balance update. Close every
+  // unsent reservation, preserving receipts for work already dispatched.
+  function onPause(reason){
+    for(const row of all("SELECT id FROM jobs WHERE action IN ('new','bind') AND status IN ('pending','held')"))routes.releaseUnsent(row.id);
+    change("UPDATE jobs SET status='blocked',issue=?,question=NULL,notify='suppressed' WHERE status IN ('pending','held')",reason);
+    if(reason==='codex-paused')change("UPDATE jobs SET notify='suppressed' WHERE notify IN ('requested','sending')");
+  }
+  function pauseReason(v,job){
+    if(v.codex.paused||job&&job.codexEpoch!==v.codex.pauseEpoch)return 'codex-paused';
+    if(v.google.paused||job&&job.googleEpoch!==v.google.pauseEpoch)return 'antigravity-paused';
+    return null;
+  }
+  function requireAvailable(){
+    const reason=pauseReason(m.view());
+    if(reason)check(false,reason);
+  }
   function expire(){
     if(!db.isTransaction)return transaction(expire);
     const t=now();
@@ -112,7 +128,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   function online(){
     if(maintenance())return false;
-    const seen=q('SELECT seen FROM pulse WHERE k=43')?.seen;
+    const seen=q('SELECT seen FROM pulse WHERE k=44')?.seen;
     const legacy=q('SELECT seen FROM pulse WHERE k=1')?.seen;
     return seen!==undefined && now()>=seen && now()-seen<45000 && (legacy===undefined||now()-legacy>=15000);
   }
@@ -140,7 +156,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     thread(source);expire();
     const jobs=all("SELECT * FROM jobs WHERE source=? AND project=? ORDER BY created DESC,rowid DESC LIMIT 8",source,here.key).map(display);
     const quota=m.view();
-    return {version:'4.3.1',online:online(),source,project:here.label,projectKey:here.box,delivery:drafts.settings(),
+    return {version:'4.4.0',online:online(),source,project:here.label,projectKey:here.box,delivery:drafts.settings(),
       ...routes.describe(source),jobs,quota,workload:planWork(source,quota)};
   }
   function projects(source){expire();return routes.list(source);}
@@ -246,6 +262,8 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     return {samples,peak:samples>=3?peak:null};
   }
   function planWork(source,v,reason,kind,route=routes.binding(source),ownId){
+    if(v.codex.paused)return {mode:'paused',reason:'codex-paused'};
+    if(v.google.paused)return {mode:'local',reason:'antigravity-paused'};
     const hold=holdFor(source,v,route,ownId);
     if(hold)return {mode:'local',reason:hold};
     const {policy:p,codex:c,google:g}=v;
@@ -278,8 +296,57 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     return {mode:'prefer-antigravity',reason:'codex-below-threshold',low,
       prefer:delivery?['deliver','offline-test']:['offline-test'],batch:1,
       samples:cost?.samples??null,estimate:cost?.peak?'recent-peak':'unknown',
-      recheckBy:Math.min(c.checked+90000,g.checked+90000,...c.enabled.map(w=>c.windows[w].reset??Infinity),
-        ...windows.map(w=>g.windows[w].reset??Infinity))};
+      recheckBy:expiresAt(v)};
+  }
+  function expiresAt({codex:c,google:g}){
+    const times=[g.checked+sampleTtl,...Object.values(g.windows).map(b=>b.reset??Infinity)];
+    if(c.enabled.length)times.push(c.checked+sampleTtl,...c.enabled.map(w=>c.windows[w].reset??Infinity));
+    return Math.min(...times);
+  }
+  // Consult the receiver once, before there is any job to replay. The
+  // caller waits without holding a SQLite lock. A concurrent sender can
+  // share the reading, never the authorization or the queued job.
+  const lastJob=src=>q('SELECT max(rowid) AS n FROM jobs WHERE project=? AND source=?',here.key,src).n;
+  const deliveryEpoch=()=>q('SELECT epoch FROM delivery_grant WHERE k=1').epoch;
+  function prepareRefresh(source,key,deliveryTarget,prior){
+    thread(source);
+    return transaction(()=>{
+      const v=m.view(),r=routes.binding(source),at=now();
+      if(key!==routes.describe(source).threadKey||pauseReason(v))return null;
+      if(prior){
+        const job=owned(source,prior),auto=rounds.delegation(job.chain);
+        if(job.status!=='received'||!auto||rounds.revoked(auto)||job.target!==r?.target)return null;
+      }
+      if(deliveryTarget!=null&&(!drafts.settings().effective||deliveryTarget!==r?.target))return null;
+      const hold=holdFor(source,v,r);
+      if(hold&&hold!=='refresh-quota')return null;
+      const {google:g,codex:c}=v;
+      if(!Number.isFinite(g.checked)||c.enabled.length&&!Number.isFinite(c.checked))return null;
+      if(!['normal','unknown'].includes(g.level)||['critical','empty'].includes(c.level))return null;
+      if(expiresAt(v)>at+15000&&hold!=='refresh-quota')return null;
+      // A genuinely missing bucket in a recent sample is not an expired
+      // success. Do not keep trying an unavailable source on each call.
+      const raw=m.current();
+      const expired=(sample,group,required)=>at-sample.at>=sampleTtl-15000||
+        required.some(w=>Number.isFinite(sample[group]?.[w]?.reset)&&sample[group][w].reset<=at+15000);
+      if(g.missing.length&&!expired(raw.google,g.group,g.missing)||
+         c.missing.length&&!expired(raw.codex,'codex',c.missing))return null;
+      const pending=m.wanted();
+      return {token:pending>v.done?pending:m.request(),until:at+30000,source,target:r.target,
+        last:lastJob(source),generation:m.generation(),group:g.group,googleAt:g.checked,codexAt:c.checked,
+        deliver:deliveryTarget!=null?deliveryEpoch():null,codexEpoch:c.pauseEpoch,googleEpoch:g.pauseEpoch};
+    });
+  }
+  function checkRefresh(source,ticket){
+    const v=m.view(),r=routes.binding(source);
+    const pause=pauseReason(v,ticket);
+    if(pause)check(false,pause);
+    check(ticket.source===source&&r?.state==='bound'&&r.target===ticket.target&&lastJob(source)===ticket.last,'dispatch-changed');
+    check(v.policy.autoDelegate&&m.generation()===ticket.generation,'auto-revoked');
+    if(ticket.deliver!=null)check(ticket.deliver===deliveryEpoch()&&drafts.settings().effective,'delivery-revoked');
+    check(v.google.group===ticket.group,'quota-group-changed');
+    check(v.done>=ticket.token&&now()<ticket.until&&Number.isFinite(v.google.checked)&&v.google.checked>ticket.googleAt&&
+      (!v.codex.enabled.length||Number.isFinite(v.codex.checked)&&v.codex.checked>ticket.codexAt),'refresh-quota');
   }
   function extraAllowed(j,v){
     const route=routes.binding(j.source,j.project);
@@ -298,6 +365,8 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     check(kind===undefined||reason==='deliver'&&['code','patch','doc','test'].includes(kind),'invalid-intent');
     const v=m.view();
     const local=why=>({action:'local',reason:why,...(v.policy.codexBelowPct===null?{}:{workload:{mode:'local',reason:why}})});
+    if(v.codex.paused)return {action:'pause',reason:'codex-paused',workload:{mode:'paused',reason:'codex-paused'}};
+    if(v.google.paused)return local('antigravity-paused');
     if(!v.policy.autoDelegate)return local('auto-disabled');
     if(reason==='deliver'&&!drafts.settings().enabled)return local('delivery-disabled');
     if(actions[reason]==='local')return local(reason);
@@ -306,10 +375,10 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     return {action:actions[reason],reason,threadKey:routes.describe(source).threadKey,...(reason==='deliver'?{target:route.target}:{}),
       ...(v.policy.codexBelowPct===null?{}:{workload})};
   }
-  function autoDeliver(source,expectedKey,target,input,extraWork=false){
+  function autoDeliver(source,expectedKey,target,input,extraWork=false,refresh){
     const {kind,question}=delivery.prepare(input);
     check(expectedKey===routes.describe(source).threadKey,'thread-approval-required');
-    return insert(source,question,false,'deliver',{expectedKey,target,kind,autoReason:'deliver',extraWork});
+    return insert(source,question,false,'deliver',{expectedKey,target,kind,autoReason:'deliver',extraWork,refresh});
   }
   function boundDelivery(source,id){
     const j=owned(source,id),r=routes.binding(source);
@@ -337,15 +406,15 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       "WHERE j.project=? AND j.source=? AND j.created BETWEEN ? AND ?",
       here.key,source,end-hours*3600000,end).map(row=>({...row}));
   }
-  function autoConsult(source,expectedKey,input){
+  function autoConsult(source,expectedKey,input,refresh){
     check(input?.sanitized===true,'not-sanitized');
     const {reason,sanitized,...summary}=input;
     check(['tradeoff','blocked','review'].includes(reason),'auto-scope');
     check(typeof expectedKey==='string'&&expectedKey===routes.describe(source).threadKey,'thread-approval-required');
     const data=discussion.prepare(summary,true);
-    return insert(source,data.question,false,'ask',{expectedKey,discuss:data,autoReason:reason});
+    return insert(source,data.question,false,'ask',{expectedKey,discuss:data,autoReason:reason,refresh});
   }
-  function autoTest(source,files,expectedKey,planId,digest,extraWork=false){
+  function autoTest(source,files,expectedKey,planId,digest,extraWork=false,refresh){
     check(m.settings().autoDelegate,'auto-disabled');
     check(typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest),'review-required');
     check(typeof planId==='string'&&/^[a-f0-9]{32}$/.test(planId),'invalid-test-plan');
@@ -354,13 +423,15 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     check(plan.digest===digest,'test-changed');
     check(['project','terminal'].includes(plan.method),'auto-scope');
     return insert(source,'运行本次已核对的离线 Node 测试。',false,'test',
-      {expectedKey,plan:{...plan,planId},autoReason:'offline-test',extraWork});
+      {expectedKey,plan:{...plan,planId},autoReason:'offline-test',extraWork,refresh});
   }
   function insert(source,text,asyncMode,action,options={}){
     thread(source);check(validText(text),'invalid-text');
     const id=token(),t=now();
     return transaction(()=>{
       expire();
+      requireAvailable();
+      if(options.refresh)checkRefresh(source,options.refresh);
       const p=m.settings();
       let deadline=t+p.timeoutMinutes*60000,chain=id;
       const moving=action==='test'&&options.move;
@@ -405,7 +476,8 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       if(auto){
         check(!options.direct,'receiver-required');
         check(!rounds.revoked(auto),'auto-revoked');
-        check(!discussion.autoQuota(m.view()),'auto-quota');
+        const why=discussion.autoQuota(m.view());
+        if(why)check(false,why);
         if(action==='ask')discussion.checkSanitized(options.discuss);
       }
       check(!q("SELECT 1 FROM jobs WHERE project=? AND source=? AND status IN "+active,here.key,source),'busy');
@@ -444,9 +516,9 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     const data=discussion.prepare(input,true);
     return insert(source,data.question,false,'ask',{expectedKey,discuss:data});
   }
-  function probe(source,id,input){
+  function probe(source,id,input,refresh){
     const data=discussion.prepare(input,false);
-    return insert(source,data.question,false,'ask',{follow:id,discuss:data});
+    return insert(source,data.question,false,'ask',{follow:id,discuss:data,refresh});
   }
   function createProject(source,approved,name,expectedKey){
     if(approved!==true)return {confirmationRequired:true,project:here.label};
@@ -471,6 +543,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     return transaction(()=>{
       expire();const j=owned(source,id);
       check(j.status==='held'&&['ask','check'].includes(j.issue)&&online(),'blocked');
+      requireAvailable();
       change("UPDATE jobs SET status='pending',consent=issue,created=?,issue=NULL WHERE id=?",now(),id);
       return read(source,id);
     });
@@ -497,12 +570,12 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   function close(){
     for(const channel of channels.values())channel.stop(Object.assign(Error('worker-closed'),{code:'worker-closed'}));
-    try{if(workerLock)change("DELETE FROM pulse WHERE k=43");}
+    try{if(workerLock)change("DELETE FROM pulse WHERE k=44");}
     finally{db.close();workerLock?.close();}
   }
   function pulse(){
-    const t=now(),last=q('SELECT seen FROM pulse WHERE k=43')?.seen;
-    if(last===undefined||t-last>=5000||last>t)change('INSERT OR REPLACE INTO pulse(k,seen) VALUES(43,?)',t);
+    const t=now(),last=q('SELECT seen FROM pulse WHERE k=44')?.seen;
+    if(last===undefined||t-last>=5000||last>t)change('INSERT OR REPLACE INTO pulse(k,seen) VALUES(44,?)',t);
   }
   function pending(){
     pulse();
@@ -548,6 +621,11 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       check(valid&&route.target===j.target&&route.box===j.box&&keyOk(j.id)&&uuid(j.source)&&j.source!==j.target&&validText(j.question),'invalid-route');
       const p=m.settings();
       const view=m.view();
+      const pause=pauseReason(view);
+      if(pause){onPause(pause);return;}
+      j.codexEpoch=view.codex.pauseEpoch;
+      j.googleEpoch=view.google.pauseEpoch;
+      j.quotaGroup=view.google.group;
       const auto=rounds.delegation(j.chain);
       if(j.action==='deliver'){
         j.deliveryKind=drafts.current(j);
@@ -557,7 +635,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
         }
       }
       if(auto&&(rounds.revoked(auto)||discussion.autoQuota(view))){
-        change("UPDATE jobs SET status='blocked',issue=?,question=NULL WHERE id=?",rounds.revoked(auto)?'auto-revoked':'auto-quota',j.id);
+        change("UPDATE jobs SET status='blocked',issue=?,question=NULL WHERE id=?",rounds.revoked(auto)?'auto-revoked':discussion.autoQuota(view),j.id);
         return;
       }
       if(j.extraWork&&(!auto||!extraAllowed(j,view))){
@@ -595,13 +673,14 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       if(!pending)return false;
       const auto=rounds.delegation(j.chain);
       const view=m.view(),gate=view.google.action;
-      const reason=rounds.revoked(auto)?'auto-revoked':
+      const reason=pauseReason(view,j)||(j.quotaGroup!==view.google.group?'quota-group-changed':null)||
+        (rounds.revoked(auto)?'auto-revoked':
         j.action==='deliver'&&(auto?.reason!=='deliver'||!j.deliveryKind||drafts.current(j)!==j.deliveryKind)?'delivery-revoked':
-        auto&&discussion.autoQuota(view)?'auto-quota':
+        auto&&discussion.autoQuota(view)?discussion.autoQuota(view):
         j.extraWork&&(!auto||!extraAllowed(j,view))?'workload-changed':
         !checkBudget(j,view.policy)?'budget':
         gate!=='allow'&&!(j.consent===gate&&['ask','check'].includes(gate))?gate:
-        j.action==='ask'?rounds.preSend(j,view):null;
+        j.action==='ask'?rounds.preSend(j,view):null);
       if(!reason)return true;
       change("UPDATE jobs SET status='blocked',issue=? WHERE id=?",reason,j.id);
       routes.releaseUnsent(j.id,true);
@@ -666,7 +745,11 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
         expire();
         return 0;
       }
-      const accepted=change("UPDATE jobs SET body=?,received=?,status='received',notify=?,postState='waiting' WHERE id=? AND source=? AND target=? AND deadline>? AND status='sent'",body,at,j.notify==='requested'?'sending':'off',j.id,j.source,j.target,at);
+      // Verification can outlive a pause and recovery. Honor the current
+      // notification state in the same transaction that saves this reply.
+      const accepted=change("UPDATE jobs SET body=?,received=?,status='received',"+
+        "notify=CASE notify WHEN 'requested' THEN 'sending' WHEN 'suppressed' THEN 'suppressed' ELSE 'off' END,postState='waiting' "+
+        "WHERE id=? AND source=? AND target=? AND deadline>? AND status='sent'",body,at,j.id,j.source,j.target,at);
       if(accepted&&j.channel==='cli'&&j.action==='test'&&require('./assignment.cjs').view(sql,j)?.result?.outcome==='passed')projectsApi.promote(j);
       if(accepted&&['new','verify','bind'].includes(j.action)){
         routes.confirm(j);
@@ -698,7 +781,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     }
   }
   const suppress=(id,reason)=>change("UPDATE jobs SET notify='suppressed',issue=? WHERE id=? AND notify='sending' AND status='received'",reason,id);
-  const canNotify=(id)=>!!q("SELECT 1 FROM jobs WHERE id=? AND notify='sending' AND status='received' AND deadline>?",id,now());
+  const canNotify=(id)=>!!q("SELECT 1 FROM jobs WHERE id=? AND notify='sending' AND status='received' AND deadline>?",id,now())&&!m.view().codex.paused;
   const notified=(id,ok)=>change("UPDATE jobs SET notify=? WHERE id=? AND notify='sending'",ok?'queued':'failed',id);
   function inspect(source){
     check(online(),'offline');
@@ -714,7 +797,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   return {root,brain,meter:m,cliAlive,postReady,suppress,cliFail,recordTrace,projects,pairPlan:routes.pairPlan,setAlias:routes.setAlias,location:routes.location,checkNative:routes.checkNative,notSent:routes.notSent,serveTest,
     inspect,inspection:routes.inspection,nextCheck:routes.nextCheck,finishCheck:routes.finishCheck,
     agenda:(source,depth,limit)=>{thread(source);return discussion.plan(m.view(),depth,limit);},
-    decide,planWork,autoConsult,autoTest,autoDeliver,delivery:drafts.settings,candidate,resolveDelivery,workItems,
+    decide,planWork,prepareRefresh,autoConsult,autoTest,autoDeliver,delivery:drafts.settings,candidate,resolveDelivery,workItems,
     beforeSend,direct,consult,probe,reviewReceipt,review:rounds.review,finish:rounds.finish,discussion:(source,id)=>transaction(()=>{expire();thread(source);return rounds.report(source,id);}),
     status,read,submit,planTest,assignTest,cancel,collect,late,bind,createProject,verify,approve,start,pulse,pending,claim,sent,waiting,receive,saveAfter,estimates,canNotify,notified,issue,online,close};
 }

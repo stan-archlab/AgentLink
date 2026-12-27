@@ -469,15 +469,15 @@ test('中文本地别名仅本人当前已确认配对可写，显示与原申�
 });
 test('首次绑定在元数据核验后、外发前被额度拦截时释放预约，允许下次重新确认',async t=>{
   for(const op of ['native','new']){
-    const {a,w,api,now}=setup(t);
+    const {a,w,api,now,advance}=setup(t);
     if(op==='native')a.location(C,'native','排班',true);
     const start=()=>op==='native'?a.bind(C,B,true):a.createProject(C,true);
     a.meter.record(await api.quota());
     const x=start(),j=w.claim(x.id);assert.ok(j);
     if(op==='native')assert.equal(w.checkNative(j,await api.metadata(B)),true);
-    a.meter.record({google:{at:now(),gemini:{'5h':{fraction:.03,reset:null},weekly:{fraction:.77,reset:null}}}});
+    advance(1);a.meter.record({google:{at:now(),gemini:{'5h':{fraction:.03,reset:null},weekly:{fraction:.77,reset:null}}}});
     assert.equal(w.beforeSend(j),false);assert.equal(a.read(C,x.id).status,'blocked');
     assert.equal(a.status(C).binding,'unbound');assert.equal(a.status(C).target,null);
-    a.meter.record(await api.quota());assert.equal(start().status,'pending');
+    advance(1);a.meter.record(await api.quota());assert.equal(start().status,'pending');
   }
 });

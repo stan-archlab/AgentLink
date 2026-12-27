@@ -10,7 +10,8 @@ const policy=createRequire(import.meta.url)('./routing.cjs').policy;
 export const name='agentlink-harness';
 export const inject=['workspaceRegistry','agents','agentDefaultModel','sessions','sessionTitle','sessionQuery','tools'];
 const fail=code=>{throw Object.assign(new Error(code),{agentlink:code});};
-const same=(a,b)=>typeof a==='string'&&fs.realpathSync.native(a).toLowerCase()===fs.realpathSync.native(b).toLowerCase();
+const canon=f=>process.platform==='win32'?fs.realpathSync.native(f).toLowerCase():fs.realpathSync.native(f);
+const same=(a,b)=>typeof a==='string'&&canon(a)===canon(b);
 async function run(ctx){
   await ctx.get('loader')?.await();
   let raw='';
@@ -103,7 +104,8 @@ async function execute(ctx,input,cwd,active,pending,controller){
       if(model&&(model.provider!==selection.provider||model.model!==selection.model))fail('model-changed');
     }
   };
-  const root=path.join(path.dirname(process.execPath),'resources','app.asar','dsh','node_modules','@deepseek-ai');
+  const resources=process.platform==='darwin'?path.resolve(path.dirname(process.execPath),'..','Resources'):path.join(path.dirname(process.execPath),'resources');
+  const root=path.join(resources,'app.asar','dsh','node_modules','@deepseek-ai');
   const loadPart=part=>import(pathToFileURL(path.join(root,'dsh-'+part,'lib','index.js')).href);
   async function send(agent){
     checkModel(agent);

@@ -2,8 +2,11 @@
 const fs=require('node:fs'), path=require('node:path'), {createHash}=require('node:crypto');
 const {execFile}=require('node:child_process');
 const windows=['5h','weekly'], groups=['gemini','3p'];
+// Only subscription windows with a known denominator participate. An
+// absolute wallet balance is never a percentage of a subscription.
+const pausePct=2,sampleTtl=90000;
 const defaultPolicy=Object.freeze({
-  group:'gemini',notice5h:10,noticeWeek:10,warn5h:5,warnWeek:5,critical5h:1,criticalWeek:1,
+  group:'gemini',notice5h:10,noticeWeek:10,warn5h:5,warnWeek:5,critical5h:2,criticalWeek:2,
   codexNoticePct:null,codexBelowPct:null,googleReservePct:20,
   lowAction:'ask',criticalAction:'codex',codex5h:'auto',codexWeekly:true,desktopAlert:true,xMonitor:false,pollSeconds:45,maxRounds:null,autoDelegate:false,timeoutMinutes:10,budgetPct:0
 });
@@ -49,19 +52,22 @@ async function query(read){
   try{return parse(JSON.parse(await read()));}catch{return null;}
 }
 const digest='23a63ac81eac53b55b62f41638b684a38c80a961a875999e71a14279e6e338582264a270c1fa09871006522839c3af8dd1e22a980f14e6e6728c90fced14bb2c';
-function cliExecutable(project){
-  const file=path.join(project,'work','agentlink-tools','agy.exe');
+function cliExecutable(project,home){
+  const mac=process.platform==='darwin'?require('./mac.cjs'):null;
+  const file=mac?mac.cliPath(project,home):path.join(project,'work','agentlink-tools','agy.exe');
   let fingerprint='';
   return async()=>{
     const st=fs.lstatSync(file);
-    if(!st.isFile()||st.nlink!==1||st.size!==335365632)throw Error('invalid-cli');
-    const mark=[st.ino,st.mtimeMs,st.ctimeMs].join('-');
+    const pin=mac?mac.trustedCli[st.size]:st.size===335365632?digest:null;
+    if(!st.isFile()||st.nlink!==1||!pin||(mac&&!mac.executable(file)))throw Error('invalid-cli');
+    const mark=[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs].join('-');
     if(mark!==fingerprint){
       const hash=createHash('sha512');
       for await(const bytes of fs.createReadStream(file))hash.update(bytes);
-      if(hash.digest('hex')!==digest)throw Error('invalid-cli');
+      if(hash.digest(mac?'base64':'hex')!==pin)throw Error('invalid-cli');
       fingerprint=mark;
     }
+    if(mac)return {exe:file,env:mac.cleanEnv()};
     // Only the pinned Google binary receives its normal Windows profile.
     // Ignore model keys, parent agent identity and the Sidecar's credentials.
     const keep=/^(SystemRoot|WINDIR|TEMP|TMP|Path|PATHEXT|ComSpec|USERPROFILE|USERNAME|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|SystemDrive|OS|PROCESSOR_ARCHITECTURE|HTTPS?_PROXY|NO_PROXY|ALL_PROXY)$/i;
@@ -80,26 +86,35 @@ function officialReader(project){
     });
   };
 }
+function freshBucket(sample,b,now){
+  return b&&Number.isFinite(sample?.at)&&sample.at<=now&&now-sample.at<=sampleTtl&&
+    (b.reset==null||Number.isFinite(b.reset)&&b.reset>now)&&
+    Number.isFinite(b.fraction)&&b.fraction>=0&&b.fraction<=1;
+}
 function assess(sample,p=defaultPolicy,now=Date.now(),enabled=windows){
-  const view={group:p.group,checked:sample?.at??null,level:'normal',action:'allow',windows:{}};
+  const view={group:p.group,checked:sample?.at??null,level:'normal',action:'allow',windows:{},pausedWindows:{}};
   const levels=['normal','notice','low','critical','empty'];
   view.missing=[];
   for(const w of windows){
     const b=sample?.[p.group]?.[w];
     const k=w==='5h'?'5h':'Week';
-    if(!b||!Number.isFinite(sample?.at)||sample.at>now||now-sample.at>90000||
-      (b.reset!==null&&b.reset<=now)||!Number.isFinite(b.fraction)||b.fraction<0||b.fraction>1){
+    if(!freshBucket(sample,b,now)){
       view.windows[w]={pct:null,reset:null,seconds:null,level:'unknown'};if(enabled.includes(w))view.missing.push(w);continue;
     }
     const pct=b.fraction*100;
-    const level=pct===0?'empty':pct<=p['critical'+k]+0.00001?'critical':pct<=p['warn'+k]+0.00001?'low':pct<=p['notice'+k]+0.00001?'notice':'normal';
-    view.windows[w]={pct:Math.round(pct*100)/100,reset:b.reset,seconds:b.reset==null?null:Math.ceil((b.reset-now)/1000),level};
-    if(enabled.includes(w)&&levels.indexOf(level)>levels.indexOf(view.level))view.level=level;
+    const paused=b.fraction<=pausePct/100;
+    const level=pct===0?'empty':paused||b.fraction<=p['critical'+k]/100?'critical':pct<=p['warn'+k]+0.00001?'low':pct<=p['notice'+k]+0.00001?'notice':'normal';
+    const rounded=Math.round(pct*100)/100;
+    view.windows[w]={pct:rounded===pausePct&&!paused?pct:rounded,reset:b.reset??null,seconds:b.reset==null?null:Math.ceil((b.reset-now)/1000),level};
+    if(paused)view.pausedWindows[w]={at:sample.at,pct:view.windows[w].pct,reset:b.reset??null};
+    if((paused||enabled.includes(w))&&levels.indexOf(level)>levels.indexOf(view.level))view.level=level;
   }
   if(view.missing.length&&view.level==='normal')view.level='unknown';
-  view.limits=enabled.filter(w=>view.windows[w].level===view.level&&view.level!=='normal');
+  view.paused=Object.keys(view.pausedWindows).length>0;
+  view.limits=windows.filter(w=>(enabled.includes(w)||view.pausedWindows[w])&&view.windows[w].level===view.level&&view.level!=='normal');
   view.action={notice:'allow',empty:'block',critical:p.criticalAction,low:p.lowAction,normal:'allow',unknown:'check'}[view.level];
   if(view.missing.length&&view.action==='allow')view.action='check';
+  if(view.paused)view.action='block';
   return view;
 }
 // These are account-level changes during a consultation, not per-call billing.
@@ -114,7 +129,9 @@ function delta(before,after,group){
   return d;
 }
 function estimate(items,current,p,kind,now=Date.now()){
-  if(!current||assess(current,p,now).missing.length)return null;
+  if(!current)return null;
+  const view=assess(current,p,now);
+  if(view.paused||view.missing.length)return null;
   const costs=items.filter(x=>x.kind===kind&&x.after?.at<=current.at&&current.at-x.after.at<7*86400000)
     .map(x=>delta(x.before,x.after,p.group))
     .filter(d=>d&&windows.every(w=>d[w]>0)).slice(0,20);
@@ -145,6 +162,6 @@ function codexView(sample,p=defaultPolicy,now=Date.now(),lastPlan=null){
   const enabled=windows.filter(w=>w==='5h'?five:p.codexWeekly);
   const v=assess(sample,{...p,group:'codex',notice5h:p.codexNoticePct??p.notice5h,
     noticeWeek:p.codexNoticePct??p.noticeWeek},now,enabled);
-  return {...v,plan,rulePlan,enabled,action:'inform'};
+  return {...v,plan,rulePlan,enabled,action:v.paused?'block':'inform'};
 }
-module.exports={cliExecutable,parseCodex,codexView,defaultPolicy,policy,parse,query,officialReader,assess,estimate,delta};
+module.exports={cliExecutable,parseCodex,codexView,defaultPolicy,policy,parse,query,officialReader,assess,estimate,delta,pausePct,sampleTtl};

@@ -4,7 +4,7 @@ const {openStore}=require('./store.cjs');
 const sleep=require('node:timers/promises').setTimeout;
 const active=new Set(['pending','sending','sent']);
 const fs=require('node:fs'), path=require('node:path');
-const arity={status:0,projects:0,'pair-plan':[1,2],alias:4,inspect:0,quota:0,configure:1,location:[3,4],create:[2,3],bind:3,verify:3,
+const arity={status:0,projects:0,'pair-plan':[1,2],alias:4,inspect:0,quota:0,'codex-quota':0,configure:1,location:[3,4],create:[2,3],bind:3,verify:3,
   delivery:1,'auto-deliver':[3,4],candidate:1,resolve:5,worklog:[0,1],
   wake:[1,2],'ds-status':0,'ds-projects':0,'ds-pair':[3,4],'ds-ask':[2,3],'ds-follow':[3,4],'ds-inspect':[1,2],'ds-present':[1],
   auto:[0,1],decide:[1,2],'auto-consult':2,'auto-test':[5,6],agenda:[1,2],consult:[2,3],review:2,probe:[2,3],finish:1,discussion:[0,1],report:[0,1],
@@ -17,6 +17,7 @@ function localStamp(n){
 function detail(q){
   for(const v of [q.google,q.codex,q.googleOther]){
     if(!v)continue;
+    for(const w of Object.values(v.pausedWindows||{}))w.resetLocal=localStamp(w.reset);
     for(const w of Object.values(v.windows)){
       w.resetLocal=localStamp(w.reset);
       if(Number.isFinite(w.seconds)){
@@ -56,9 +57,46 @@ async function main(){
       const p=arg==='on'||arg==='off'?store.meter.configure({autoDelegate:arg==='on'}):store.meter.settings();
       return {autoDelegate:p.autoDelegate,scope:'local-user',requiresPairing:true};
     }
+    function recordHost(sample){
+      const changes=store.meter.recordCodex(sample);
+      if(changes.desktop&&(changes.alerts.length||changes.planChange)){
+        try{require('./alert.cjs').desktop(changes);}catch{}
+      }
+    }
+    async function refreshHost(){
+      const started=Date.now();
+      let completed;
+      const receiver=!!config.exe&&store.online();
+      if(receiver){
+        const token=store.meter.requestCodex();
+        while(store.meter.codexDone()<token&&Date.now()-started<30000&&store.online())await sleep(250);
+        completed=store.meter.codexDone()>=token;
+      }else{
+        const sample=(await require('./readers.cjs').readCodex(config))?.codex??null;
+        recordHost(sample);
+        completed=!!sample;
+      }
+      const {codex,pausePct}=store.meter.view();
+      return {refreshed:completed&&codex.checked>=started&&Object.values(codex.windows).some(w=>w.pct!=null),
+        transport:receiver?'receiver':'app-server',pausePct,codex:detail({codex}).codex};
+    }
+    if(op==='codex-quota')return await refreshHost();
     if(op.startsWith('ds-')){
-      const peer=helper(process.cwd(),{settings:store.meter.settings,
-        origin:()=>require('./readers.cjs').persistent(config,source,process.cwd())});
+      // Harness has no subscription denominator. Enforce only the source
+      // account's pause on new calls, not on pairing, status or inspection.
+      const turn=op==='ds-ask'||op==='ds-follow';
+      let epoch;
+      const settings=()=>{
+        if(turn){
+          const c=store.meter.view().codex;
+          requireOk(!c.paused&&(epoch==null||epoch===c.pauseEpoch),'codex-paused');
+          epoch=c.pauseEpoch;
+        }
+        return store.meter.settings();
+      };
+      if(turn&&store.meter.view().codex.paused)await refreshHost();
+      const peer=helper(process.cwd(),{settings,
+        origin:()=>require('./readers.cjs').persistent(config,source,process.cwd(),turn?recordHost:undefined)});
       try{
         if(op==='ds-status')return peer.status();
         if(op==='ds-projects')return peer.projects();
@@ -72,6 +110,17 @@ async function main(){
       }finally{peer.close();}
     }
     const current=store.status(source);
+    async function beforeAuto(key,deliveryTarget,prior){
+      const ticket=store.prepareRefresh(source,key,deliveryTarget,prior);
+      if(!ticket)return null;
+      while(Date.now()<ticket.until&&store.meter.view().done<ticket.token){
+        requireOk(store.online(),'offline');
+        await sleep(250);
+      }
+      // The insert transaction will recheck receipt, freshness, epochs,
+      // binding and all normal gates. No retry after a failed insertion.
+      return ticket;
+    }
     function report(result){
       if(result.online&&result.quota)result.quota.planChange=store.meter.takePlanChange();
       return result;
@@ -89,7 +138,7 @@ async function main(){
       let spec;
       try{spec=JSON.parse(decode(third));}catch{requireOk(false,'invalid-delivery');}
       requireOk(fourth===undefined||fourth==='--extra','invalid-arguments');
-      return store.autoDeliver(source,arg,second,spec,fourth==='--extra');
+      return store.autoDeliver(source,arg,second,spec,fourth==='--extra',await beforeAuto(arg,second));
     }
     if(op==='candidate')return store.candidate(source,arg);
     if(op==='resolve'){
@@ -101,7 +150,7 @@ async function main(){
       let files;
       try{files=JSON.parse(decode(args[4]));}catch{requireOk(false,'invalid-test');}
       requireOk(args[5]===undefined||args[5]==='--extra','invalid-arguments');
-      return store.autoTest(source,files,second,third,fourth,args[5]==='--extra');
+      return store.autoTest(source,files,second,third,fourth,args[5]==='--extra',await beforeAuto(second));
     }
     const payload=()=>{
       try{return JSON.parse(decode(second));}catch{requireOk(false,'invalid-summary');}
@@ -172,8 +221,8 @@ async function main(){
         await sleep(500);result=store.meter.view();
       }
       const online=store.online(),refreshed=online&&!!token&&result.done>=token;
-      const estimates=refreshed&&!result.google.missing.length?store.estimates():null;
-      const workload=refreshed?store.planWork(source,result):{mode:'local',reason:online?'refresh-quota':'offline'};
+      const estimates=refreshed&&!result.codex.paused&&!result.google.paused&&!result.google.missing.length?store.estimates():null;
+      const workload=refreshed||result.codex.paused||result.google.paused?store.planWork(source,result):{mode:'local',reason:online?'refresh-quota':'offline'};
       const response={online,refreshed,quota:result,estimates,workload};
       return refreshed?report(response):response;
     }
@@ -218,9 +267,9 @@ async function main(){
       }
     }
     let result;
-    if(op==='auto-consult')result=store.autoConsult(source,arg,payload());
+    if(op==='auto-consult')result=store.autoConsult(source,arg,payload(),await beforeAuto(arg));
     else if(op==='consult')result=store.consult(source,arg,payload());
-    else if(op==='probe')result=store.probe(source,arg,payload());
+    else if(op==='probe')result=store.probe(source,arg,payload(),await beforeAuto(current.threadKey,null,arg));
     else if(op==='ask')result=store.submit(source,decode(arg));
     else if(op==='follow'||op==='replace')result=store.submit(source,decode(second),false,{[op]:arg});
     else result=store.read(source,arg);

@@ -10,12 +10,12 @@ function duration(seconds){
 function format(changes,now=Date.now()){
   const lines=[];
   const priorities=['empty','critical','low','notice'];
-  const sorted=[...changes.alerts].sort((a,b)=>priorities.indexOf(a.level)-priorities.indexOf(b.level));
+  const sorted=[...changes.alerts].sort((a,b)=>Number(!!b.paused)-Number(!!a.paused)||priorities.indexOf(a.level)-priorities.indexOf(b.level));
   for(const a of sorted){
     const title={codex:'Codex',gemini:'Gemini','3p':'反重力第三方'}[a.group];
     if(!title||!Number.isFinite(a.pct))continue;
     const name=a.window==='5h'?'5小时':'本周';
-    lines.push(title+' '+name+'剩 '+a.pct+'%，'+duration(a.reset===null?null:(a.reset-now)/1000));
+    lines.push(title+' '+name+'剩 '+a.pct+'%，'+(a.paused?'已暂停，等待实测恢复。':'')+duration(a.reset===null?null:(a.reset-now)/1000));
   }
   if(changes.planChange){
     const label=s=>({plus:'Plus',pro:'Pro',promax:'Pro Max',prolite:'Pro Lite'})[s]||s;
@@ -39,6 +39,7 @@ function desktop(changes,exec=execFile){
   if(changes.desktop===false)return;
   const {title,body}=format(changes);
   if(!body)return;
+  if(process.platform==='darwin')return require('./mac.cjs').notify(title,body,exec);
   const keep=/^(SystemRoot|WINDIR|TEMP|TMP|Path|USERPROFILE|APPDATA|LOCALAPPDATA|ProgramFiles|ProgramData|ComSpec|SystemDrive)$/i;
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>keep.test(k)));
   const exe=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');

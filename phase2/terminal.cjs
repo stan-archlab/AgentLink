@@ -5,6 +5,28 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {createHash,createHmac,timingSafeEqual,randomBytes}=require('node:crypto');
 const {hash,snapshot,fingerprint}=require('./assignment.cjs');
 const {check,realPath}=require('./routing.cjs');
+const apple=process.platform==='darwin'?require('./mac.cjs'):null;
+// The Mac runner receives a single ticket via a FIFO, never in argv.
+// Only the host can publish. A missing reader returns immediately.
+function takeFifo(ticket){
+  let fd;
+  try{
+    fd=fs.openSync(ticket,fs.constants.O_WRONLY|fs.constants.O_NONBLOCK|fs.constants.O_NOFOLLOW);
+  }catch(e){if(e.code==='ENXIO')return null;throw e;}
+  try{
+    const st=fs.fstatSync(fd),named=fs.lstatSync(ticket);
+    check(st.isFIFO()&&st.nlink===1&&st.ino===named.ino&&st.dev===named.dev&&
+      st.uid===process.getuid()&&(st.mode&0o777)===0o600,'test-data-unavailable');
+    fs.unlinkSync(ticket);
+    return fd;
+  }catch(e){fs.closeSync(fd);throw e;}
+}
+function macCommand(j,dir,inputs=[]){
+  check(/^[0-9a-f]{16}$/.test(j.id)&&require('./routing.cjs').uuid(j.target),'invalid-target');
+  check([dir,...inputs].every(p=>path.isAbsolute(p)&&!/[?*]/.test(p)),'invalid-test-path');
+  return [process.execPath,'--no-warnings','--permission',...[dir,...inputs].map(p=>'--allow-fs-read='+p),
+    path.join(dir,'terminal-runner.cjs'),dir,j.id,j.target].map(apple.quote).join(' ');
+}
 
 // Accept only the installation's own Sidecar data directory. A project,
 // message, database row or arbitrary environment path cannot name a root.
@@ -69,6 +91,15 @@ foreach($sid in @($user,$system)){
 [Console]::WriteLine('private-ok')
 `;
 function checkPrivate(dir,create=false){
+  if(apple){
+    try{
+      if(create)fs.mkdirSync(dir,{mode:0o700});
+      const st=fs.lstatSync(dir);
+      check(st.isDirectory()&&st.uid===process.getuid()&&(st.mode&0o777)===0o700&&
+        path.relative(realPath(dir),dir)==='','test-data-unavailable');
+      return;
+    }catch{check(false,'test-data-unavailable');}
+  }
   const {execFileSync}=require('node:child_process');
   const exe=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(SystemRoot|WINDIR|PATH|PATHEXT|ComSpec|USERPROFILE|TEMP|TMP|ProgramFiles)$/i.test(k)));
@@ -182,13 +213,13 @@ function selfcheck(sql,j,now,dispose,seed){
 function selfInstructions(j){
   const exe=path.join(os.homedir(),'.cache','codex-runtimes','codex-primary-runtime','dependencies','node','bin','node.exe');
   const paths=['quota.test.cjs','quota.cjs','terminal-runner.cjs'].map(f=>path.join(__dirname,f));
-  const args=[exe,'--no-warnings','--permission',...paths.map(p=>'--allow-fs-read='+p),paths[2],
+  const args=[apple?process.execPath:exe,'--no-warnings','--permission',...paths.map(p=>'--allow-fs-read='+p),paths[2],
     'agentlink-quota',j.id,j.target,String(j.deadline)];
   const line=args.map(s=>"'"+s.replace(/'/g,"''")+"'").join(' ');
-  const command="& { $v = & "+line+"; $rc = $LASTEXITCODE; if ($v) { if (($v -split ' ')[3] -ne [string]$rc) { throw 'exit-mismatch' }; $v }; if ($rc -ne 0) { throw 'test-failed' } }";
+  const command=apple?args.map(apple.quote).join(' '):"& { $v = & "+line+"; $rc = $LASTEXITCODE; if ($v) { if (($v -split ' ')[3] -ne [string]$rc) { throw 'exit-mismatch' }; $v }; if ($rc -ne 0) { throw 'test-failed' } }";
   return [
     '【AgentLink '+j.id+' · 已授权的内置额度自检】本次仅运行 AgentLink 已安装的 8 项离线单测。只读它自带的三个程序文件，无启动文件，不读外部项目，不读配对库，不联网，不写入测试数据。',
-    '请先核对自身会话 UUID 为 '+j.target+'。仅在原有沙箱允许时用自己的终端执行以下一行 PowerShell 一次。禁止更改命令、重试、查看额外文件、放宽权限或脱离沙箱。',
+    '请先核对自身会话 UUID 为 '+j.target+'。仅在原有沙箱允许时用自己的终端执行以下一行 '+(apple?'shell':'PowerShell')+' 一次。禁止更改命令、重试、查看额外文件、放宽权限或脱离沙箱。',
     command,
     '只将实际输出的 RESULT 行原样回传到指定回信。没有 RESULT 就按 BLOCKED 回报，并另起一行给出真实错误代号，区分终端拒绝命令、Node 无法启动、文件不可读、运行器报错。不能猜测通过数。'
   ];
@@ -232,7 +263,11 @@ function serve(sql,ctx,j,now,dispose){
     if(closed||published||current()?.status!=='sent')return stop();
     try{
       check(rootCheck()===root&&dirId(dir)===identity,'test-data-unavailable');
-      fs.writeFileSync(ticket,key.toString('hex'),{flag:'wx',mode:0o600});
+      if(apple){
+        checkPrivate(dir);
+        require('node:child_process').execFileSync('/usr/bin/mkfifo',['-m','600',ticket],
+          {env:{PATH:'/usr/bin:/bin'},shell:false,timeout:3000,stdio:'ignore'});
+      }else fs.writeFileSync(ticket,key.toString('hex'),{flag:'wx',mode:0o600});
       published=true;
     }catch{
       change("UPDATE jobs SET status='failed',issue='test-stopped' WHERE id=? AND status='sent'",j.id);
@@ -240,17 +275,24 @@ function serve(sql,ctx,j,now,dispose){
     }
   }
   function observe(){
+    let fifo=null;
     try{
       if(!current()||dirId(dir)!==identity)return stop();
       if(!published||claimed)return;
       // On Windows the native terminal holds an exclusive read handle, sharing
       // only rename/removal. Consume the name BEFORE releasing the test. A
       // duplicate cannot open the same ticket concurrently or after release.
-      try{fs.closeSync(fs.openSync(ticket,'r'));return;}
-      catch(e){if(e.code!=='EBUSY')throw e;}
-      const used=path.join(dir,'claimed');
-      fs.renameSync(ticket,used);
-      fs.unlinkSync(used);
+      if(apple){
+        checkPrivate(dir);
+        fifo=takeFifo(ticket);
+        if(fifo===null)return;
+      }else{
+        try{fs.closeSync(fs.openSync(ticket,'r'));return;}
+        catch(e){if(e.code!=='EBUSY')throw e;}
+        const used=path.join(dir,'claimed');
+        fs.renameSync(ticket,used);
+        fs.unlinkSync(used);
+      }
       if(!unchanged()||current()?.status!=='sent'||!change("UPDATE test_runs SET ticketClaimed=? WHERE job=? AND permit=? "+
           "AND ticketClaimed IS NULL AND state='dispatched' AND EXISTS(SELECT 1 FROM jobs WHERE id=? AND status='sent' AND deadline>?)",
           now(),j.id,permit,j.id,now()))return stop();
@@ -261,8 +303,10 @@ function serve(sql,ctx,j,now,dispose){
       const staged=path.join(dir,'pending.json');
       fs.writeFileSync(staged,JSON.stringify({lease,mac}),{flag:'wx',mode:0o600});
       fs.renameSync(staged,path.join(dir,'lease.json'));
+      if(fifo!==null)check(fs.writeSync(fifo,key.toString('hex'))===64,'test-stopped');
       claimed=true;
     }catch{stop();}
+    finally{if(fifo!==null)fs.closeSync(fifo);}
   }
   function stop(){
     if(closed)return;
@@ -288,7 +332,8 @@ function serve(sql,ctx,j,now,dispose){
       launchFiles=[
         [path.join(dir,'terminal-runner.cjs'),runner],
         [path.join(dir,'inputs.json'),Buffer.from(JSON.stringify(inputs))],
-        [path.join(dir,'run.cmd'),Buffer.from(projectLauncher(j),'ascii')]
+        apple?[path.join(dir,'run.sh'),Buffer.from('#!/bin/sh\nexec '+macCommand(j,dir,inputs)+'\n')]:
+          [path.join(dir,'run.cmd'),Buffer.from(projectLauncher(j),'ascii')]
       ];
       for(const [file,bytes] of launchFiles.slice(1))fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});
     }
@@ -339,6 +384,18 @@ function projectLauncher(j){
     'exit /b %errorlevel%',''].join('\r\n');
 }
 function directInstructions(j){
+  if(apple){
+    const rel=path.relative(j.project,path.join(j.task.dir,'run.sh')).split(path.sep).join('/');
+    const name=path.posix.basename(path.posix.dirname(rel));
+    check(/^(?:work\/)?proof-[0-9a-f]{16}-[0-9a-f]{24}\/run\.sh$/.test(rel)&&
+      name.split('-')[1]===j.id,'invalid-test-path');
+    return [
+      '【AgentLink '+j.id+' · 本项目原目录单测】用户已同意。请在当前项目根目录用默认沙箱的 run_command 原样执行下一行一次，等它结束。',
+      "/bin/sh './"+rel+"'",
+      '仅运行已审核的离线文件。禁止添加命令、重试、尝试查看文件、修改授权、联网或绕过沙箱。',
+      '只回传实际输出的 RESULT 行。无法执行则答 BLOCKED 和安全错误代号。'
+    ];
+  }
   const relative=path.relative(j.project,path.join(j.task.dir,'run.cmd'));
   check(/^(?:work\\)?proof-[0-9a-f]{16}-[0-9a-f]{24}\\run\.cmd$/.test(relative),'invalid-test-path');
   return [
@@ -350,6 +407,12 @@ function directInstructions(j){
 }
 function instructions(j){
   if(j.task.method==='project')return directInstructions(j);
+  if(apple)return [
+    '【AgentLink '+j.id+' · 单次只读终端测试】请核对当前会话 UUID 为 '+j.target+'，不匹配就停止。',
+    '仅在正常权限允许时，原样运行下一行一次。只读本次离线副本和一次性本地管道，不访问配对库。不得重试、联网、修改命令或权限。',
+    macCommand(j,j.task.dir),
+    '请等待结束并将实际输出的 RESULT 整行原样回传到指定回信文件。没有输出就按 BLOCKED 回报，不猜测数字。'
+  ];
   const exe=path.join(os.homedir(),'.cache','codex-runtimes','codex-primary-runtime','dependencies','node','bin','node.exe');
   const quote=s=>"'"+s.replace(/'/g,"''")+"'";
   const node=['&',exe,'--no-warnings','--permission','--allow-fs-read='+j.task.dir,

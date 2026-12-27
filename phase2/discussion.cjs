@@ -22,7 +22,7 @@ function plan(v,depth,limit){
   const {google:g,codex:c}=v;
   const compact=x=>({level:x.level,limits:x.limits,missing:x.missing,
     remaining:Object.fromEntries((x.enabled||['5h','weekly']).map(k=>[k,x.windows[k].pct]))});
-  const gate=g.action;
+  const gate=c.paused||g.paused?'block':g.action;
   const gTight=g.level!=='normal'||g.missing.length>0;
   const cTight=c.enabled.length>0&&(c.level!=='normal'||c.missing.length>0);
   if(gTight)reasons.push('google-'+g.level);
@@ -32,6 +32,8 @@ function plan(v,depth,limit){
   if(cTight&&gTight)role='joint-brief';
   else if(cTight&&!c.missing.length)role='peer-draft';
   if(gate==='block'||gate==='codex'){role='codex-only';rounds=0;}
+  if(c.paused){role='paused';reasons.push('codex-paused');}
+  if(g.paused)reasons.push('antigravity-paused');
   return {depth,rounds,role,gate,reasons,google:compact(g),codex:compact(c)};
 }
 
@@ -70,6 +72,8 @@ function checkSanitized(data){
 }
 function autoQuota(view){
   const g=view.google,c=view.codex;
+  if(c.paused)return 'codex-paused';
+  if(g.paused)return 'antigravity-paused';
   if(g.missing.length||c.missing.length)return 'refresh-quota';
   if(g.action!=='allow'||g.level!=='normal'||c.enabled.length&&['critical','empty','unknown'].includes(c.level))return 'auto-quota';
   return null;
@@ -267,10 +271,10 @@ function markdown(view){
   const escape=value=>String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
     .replace(/[\\`*_[\]~|]/g,c=>'\\'+c).replace(/:(?=\/\/)/g,'&#58;');
   const titles={'codex-lead':'Codex 主持，反重力找反例','peer-draft':'反重力先拟方案，Codex 核验',
-    'joint-brief':'双方只做一次简短评估','codex-only':'停止派给反重力'};
+    'joint-brief':'双方只做一次简短评估','codex-only':'停止派给反重力',paused:'暂停本轮协作'};
   const state={waiting:'等待收发',review:'等待 Codex 核验',continue:'可以继续核对',held:'等待用户确认',closed:'已结束'};
   const why={agree:'已达成一致',disagree:'仍有分歧',gap:'缺少依据',decision:'交用户决定',stop:'主动结束',
-    quota:'额度限制','round-quota':'额度变化，已拦下追问','quota-unavailable':'额度未核实',deadline:'时限已到',
+    quota:'额度限制','codex-paused':'Codex 额度暂停','antigravity-paused':'反重力额度暂停','round-quota':'额度变化，已拦下追问','quota-unavailable':'额度未核实',deadline:'时限已到',
     'single-approval':'仅获准一次',limit:'达到轮次上限',budget:'讨论预算不足',ask:'余量偏低',check:'余量未知',codex:'交还 Codex',block:'额度已用完',
     'auto-revoked':'自主授权已撤回','auto-quota':'额度不适合自主派发',stalled:'没有新的依据',
     failed:'未成功',cancelled:'已取消',expired:'已过期','worker-restarted':'收发组件重启'};

@@ -163,7 +163,7 @@ test('只限制正在使用的 Anthropic 宿主、别名和转接，其他服务
   }
   for(const env of [{CLAUDE_CODE_USE_PROXY:'false'}, {ANTHROPIC_DEFAULT_FABLE_MODEL:'off'},
     {OPENAI_MODEL:'gpt-example',get ANTHROPIC_API_KEY(){throw Error('unused');}}])p.host(env,[]);
-  for(const name of ['.claude-code/plugin','tools/ClaudeDesktop/bin','tools/Claude.exe','tools/claude-agent-sdk/plugin'])
+  for(const name of ['.claude-code/plugin','tools/ClaudeDesktop/bin','tools/Claude.exe','tools/claude-agent-sdk/plugin','/Applications/Claude.app/Contents/MacOS/Claude','/Applications/Claude Code.app/Contents/MacOS/cli'])
     assert.throws(()=>p.host({},[name]),{code},name);
   for(const model of ['gpt-example','gemini-3','deepseek-flash','qwen3','glm-4','mistral','local/claudette',
     'fabled','sonneteer','opustools','haikuverse','ai-studio','openrouter/auto'])p.route({model});

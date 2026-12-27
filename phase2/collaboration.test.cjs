@@ -29,7 +29,7 @@ test('额度正常时按需讨论，只有用户设定的轮数才算上限',()=
 });
 test('反重力短时剩 60% 但周剩 1% 时停止外派，余额未知时保留确认',()=>{
   const low=preview({googleWeek:.01});assert.equal(low.rounds,0);
-  assert.equal(low.gate,'codex');assert.deepEqual(low.google.limits,['weekly']);
+  assert.equal(low.gate,'block');assert.deepEqual(low.google.limits,['weekly']);
   assert.equal(preview({googleWeek:undefined,google5:null}).gate,'check');
 });
 test('Codex 的窗口按套餐启用，高档与 Plus 使用相同样本得到不同分工',()=>{

@@ -42,7 +42,7 @@ function setup(t){
     fs.writeFileSync(file,from+'\n'+body,{flag:'wx'});
     const stable=new Date(Date.now()-2000);fs.utimesSync(file,stable,stable);
   };
-  return {a,b,worker,events,alerts,root,brain,config,now,sample,tport,tickOne,reply,advance:n=>time+=n,set:(f,w)=>{five=f;weekly=w;}};
+  return {a,b,worker,events,alerts,root,brain,config,now,sample,tport,tickOne,reply,advance:n=>time+=n,set:(f,w)=>{time++;five=f;weekly=w;}};
 }
 test('Windows 路径大小写、分隔符和父目录联接不能产生第二份项目或借用其他项目',t=>{
   const {area}=require('./store.cjs');
@@ -148,25 +148,80 @@ test('回信已入队仍可叫停，过期/重复/错线程投递绝不自动取
     await tickOne();
   }
 });
+test('回执校验期间触及 2% 后恢复，保留手动可读的回信且旧任务不可再次唤醒',async t=>{
+  const {a,worker,advance,sample,tickOne,tport}=setup(t);worker.start();
+  const data=fraction=>({...sample(),codex:{at:sample().google.at,plan:'pro',codex:{weekly:{fraction}}}});
+  tport.quota=async()=>data(.73);
+  const j=a.submit(C,'等待异步回信',true);await tickOne();
+  const previous=worker.waiting().find(v=>v.id===j.id);
+  assert.equal(previous.notify,'requested');
+  advance(10);worker.meter.record(data(.02));
+  assert.equal(a.read(C,j.id).notify,'suppressed');
+  advance(10);worker.meter.record(data(.74));
+  worker.receive(previous,'此回信只可手工读取');
+  const receipt=a.read(C,j.id);
+  assert.equal(receipt.body,'此回信只可手工读取');
+  assert.equal(receipt.notify,'suppressed');
+  assert.equal(worker.canNotify(j.id),false);
+});
+test('主控 2% 暂停不回退本地、不许手动绕过，刷新后只接受新请求',async t=>{
+  const {a,worker,advance,sample,tickOne,tport,events,reply}=setup(t);worker.start();
+  const data=fraction=>({...sample(),codex:{at:sample().google.at,plan:'pro',codex:{weekly:{fraction,reset:null}}}});
+  a.meter.configure({autoDelegate:true,codexBelowPct:10,criticalAction:'ask',criticalWeek:0});
+  a.meter.record(data(.02001));
+  assert.equal(a.decide(C,'offline-test').workload.mode,'prefer-antigravity');
+  const j=a.submit(C,'未投递');
+  advance(10);worker.meter.record(data(.02));
+  assert.equal(a.read(C,j.id).issue,'codex-paused');
+  assert.equal(a.status(C).workload.mode,'paused');
+  assert.equal(a.decide(C,'offline-test').action,'pause');
+  assert.equal(a.agenda(C,'quick').rounds,0);
+  assert.throws(()=>a.submit(C,'绕过'),/codex-paused/);
+  assert.throws(()=>a.approve(C,j.id),/blocked/);
+  advance(20);worker.meter.record({});
+  assert.throws(()=>a.submit(C,'无有效读数'),/codex-paused/);
+  advance(20);worker.meter.record(data(.2));await tickOne();
+  assert.equal(events.length,0);
+  const next=a.submit(C,'新任务',true);
+  advance(10);tport.quota=async()=>data(.3);await tickOne();
+  assert.equal(events.length,1);reply(next.id,'回信仍可读取');
+  advance(10);tport.quota=async()=>data(.02);await tickOne();
+  assert.equal(a.read(C,next.id).body,'回信仍可读取');
+  assert.equal(a.read(C,next.id).notify,'suppressed');
+  assert.equal(events.length,1);
+});
+test('暂停清除既有低量确认，取单后曾停用的任务即使余额已更新也不会重放',async t=>{
+  const {a,worker,events,set,sample,tickOne,advance}=setup(t);worker.start();
+  const update=f=>{advance(1);set(f,.7);worker.meter.record(sample());};
+  set(.04,.7);const j=a.submit(C,'确认');await tickOne();
+  assert.equal(a.read(C,j.id).status,'held');
+  update(.02);update(.4);
+  assert.throws(()=>a.approve(C,j.id),/blocked/);
+  const k=a.submit(C,'取单');const pending=worker.claim(k.id);
+  update(.02);update(.3);
+  assert.equal(worker.beforeSend(pending),false);
+  assert.equal(a.read(C,k.id).issue,'antigravity-paused');
+  assert.equal(events.length,0);
+});
 test('预警升级去重，周 1% 拦截，不发送；5% 可单次确认，0% 禁止，派发中收到提前预警',async t=>{
-  const {a,events,tickOne,set,reply,advance,alerts}=setup(t); await tickOne();
+  const {a,events,tickOne,set,reply,advance,alerts,sample}=setup(t); await tickOne();
   set(.6,.01);
   let j=a.submit(C,'只有周低',false);
   await tickOne();
   assert.equal(a.read(C,j.id).status,'blocked');
-  assert.equal(a.read(C,j.id).issue,'codex');
+  assert.equal(a.read(C,j.id).issue,'antigravity-paused');
   assert.equal(events.length,0);
   assert.equal(alerts[0].alerts[0].window,'weekly');
   assert.throws(()=>a.approve(C,j.id),/blocked/);
-  set(.05,.7);
+  advance(1);set(.05,.7);a.meter.record(sample());
   j=a.submit(C,'警告确认',false);await tickOne();
   assert.equal(events.length,0);
   a.approve(C,j.id);await tickOne();assert.equal(events.length,1);
   reply(j.id,'正常');await tickOne();
-  set(.7,0);
+  advance(1);set(.7,0);
   j=a.submit(C,'空额度',false);await tickOne();assert.equal(events.length,1);
-  assert.equal(a.read(C,j.id).issue,'block');assert.throws(()=>a.approve(C,j.id));
-  set(.95,.7);
+  assert.equal(a.read(C,j.id).issue,'antigravity-paused');assert.throws(()=>a.approve(C,j.id));
+  advance(1);set(.95,.7);a.meter.record(sample());
   j=a.submit(C,'长任务',false);await tickOne();set(.09,.8);
   advance(46000);await tickOne();
   assert.equal(a.status(C).quota.google.level,'notice');

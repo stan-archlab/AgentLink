@@ -332,19 +332,19 @@ test('终端报告停止前子进程已关闭，临时测试副本已清理', {t
 test('额外派发实跑仍需摘要和一次计划，发送前额度恢复会停下，充足时仅发一次',async t=>{
   const {s,api,step,calls}=fixture(t);
   const data=await api.quota();
-  data.codex={at:Date.now(),plan:'pro',codex:{weekly:{fraction:.08,reset:null}}};
+  data.codex={at:Date.now()-100,plan:'pro',codex:{weekly:{fraction:.08,reset:null}}};
   api.quota=async()=>data;s.meter.record(data);
   s.meter.configure({autoDelegate:true,codexBelowPct:10});
   const send=(p,digest=p.digest)=>s.autoTest(C,files,p.threadKey,p.planId,digest,true);
   const first=s.planTest(C,files);
   assert.throws(()=>send(first,'0'.repeat(64)),/test-changed/);
   const j=send(first);
-  data.codex.codex.weekly.fraction=.1;
+  data.codex.at++;data.codex.codex.weekly.fraction=.1;
   await step();
   const stopped=s.read(C,j.id);
   assert.equal(stopped.issue,'workload-changed');
   assert.equal(stopped.execution.state,'stopped');assert.equal(calls.length,0);
-  data.codex.codex.weekly.fraction=.08;s.meter.record(data);
+  data.codex.at++;data.codex.codex.weekly.fraction=.08;s.meter.record(data);
   assert.throws(()=>send(first),/invalid-test-plan/);
   const next=send(s.planTest(C,files));
   assert.equal(next.extraWork,true);await step();

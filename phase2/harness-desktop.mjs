@@ -8,7 +8,8 @@ const {serve}=createRequire(import.meta.url)('./harness-host.cjs');
 export const name='agentlink-desktop';
 export const inject=services;
 export function apply(ctx){
-  const root=path.join(os.homedir(),'Documents','Codex','AgentLink');
+  const root=process.platform==='darwin'?createRequire(import.meta.url)('./mac.cjs').locations().root:
+    path.join(os.homedir(),'Documents','Codex','AgentLink');
   let box;
   try{
     box=serve(root,(data,cwd,active)=>{
