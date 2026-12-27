@@ -1,4 +1,4 @@
-# AgentLink 4.3.1 下载前须知 · Before you download
+# AgentLink 4.4.0 下载前须知 · Before you download
 
 > [!WARNING]
 > **仅限个人非商业使用。禁止一切与 Anthropic 相关的使用。**  
@@ -16,7 +16,7 @@
 
 ## 识别、误判与责任限制
 
-4.3.1 增加对可见模型别名、上游服务和回退路径的检查。其他模型仍按现有接入条件使用。仅在聊天里提及某个名称或列出可选模型不会单独触发拦截。
+4.4.0 保留对可见模型别名、上游服务和回退路径的检查，并识别明确的 macOS 相关应用目录。macOS 为预览版，尚未通过实机联调。其他模型仍按现有接入条件使用。仅在聊天里提及某个名称或列出可选模型不会单独触发拦截。
 
 请核对发行附件的 SHA-256。加载 `use-policy.cjs` 时发现内容变化、版本不符或缺失，官方入口会返回 `policy-integrity` 并停止当前操作。请保留个人数据，重新核对原始发行包。本地检查无法约束重写整个客户端的人。许可第三条同样适用于为受限用途改写或移除检查的行为。
 
@@ -30,7 +30,7 @@
 
 ## English
 
-Version 4.3.1 also checks visible model aliases, upstream providers and fallback routes. Mentioning a name in chat or listing an available model alone does not trigger a refusal. Other models remain subject to the normal requirements for each client.
+Version 4.4.0 checks visible model aliases, upstream providers, fallback routes and explicit macOS app paths. The macOS preview has not been tested on a real Mac. Mentioning a name in chat or listing an available model alone does not trigger a refusal. Other models remain subject to the normal requirements for each client.
 
 Compare the release asset with the SHA-256 on its download page. An absent, modified or mismatched policy file causes official entry points to stop the operation with `policy-integrity`. Preserve personal data and check the original package. A local check cannot detect every rewrite of a client. Section 3 also prohibits removing or evading checks to carry out or facilitate prohibited use.
 
