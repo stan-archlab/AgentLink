@@ -1,0 +1,156 @@
+# AgentLink 4.4.0
+
+[简体中文](README.md) · **English**
+
+> [!WARNING]
+> Read the [download notice](DOWNLOAD-NOTICE.md) and [license](LICENSE) before downloading. **For personal non-commercial use only. All Anthropic-related use is prohibited**, including Claude, Claude Code, third-party relays, training and evaluation. Commercial use, organizational use and redistribution require separate written permission. General commercial permission does not lift the Anthropic restriction.
+>
+> AgentLink refuses recognized restricted routes without deleting files. **False positives and missed detections are possible.** A refusal after dispatch cannot undo a sent message or restore quota. Check the host, active provider, fallback models and any relays yourself. The liability limits and exceptions in the license apply.
+
+Ask Codex to get a second opinion from Google Antigravity or DeepSeek Harness. Each Codex conversation gets its own pairing, even when two conversations share a project. You keep working in the original apps.
+
+> “Ask Antigravity to review these two options once. Send only this sanitized summary.”
+>
+> “Ask DeepSeek Harness what assumption this example is missing.”
+>
+> “Show which conversations are paired. Do not send a message.”
+
+**Windows is the tested platform. The macOS preview uses the same ZIP.** The Mac-specific paths and offline cases have been checked on Windows. No real Mac was available to test sign-in, permissions, live replies, native test execution, notifications or desktop visibility. Some setup messages, the skill and the Antigravity receiver name are in Chinese.
+
+| Capability | Antigravity | DeepSeek Harness |
+| --- | --- | --- |
+| Discussion and follow-up | Dedicated conversation in a project | Dedicated session in a workspace |
+| Codex can delegate on its own | Optional, off by default | Only when you ask |
+| Candidate code, patches, tests or docs | Requires two opt-in switches | Unavailable |
+| Run reviewed offline Node tests | Supported on eligible pairings | Unavailable |
+| Quota protection | Subscription windows | Wallet balances have no percentage cutoff |
+
+## Install
+
+Use a fresh installation with Node.js 24, a signed-in [Codex](https://openai.com/codex/) and at least one configured target. Use a permanent local folder without symlinks. Keep your existing configuration if setup reports a conflict. This installer does not upgrade an older installation. Keep each release together.
+
+Download `AgentLink-4.4.0.zip` and `AgentLink-4.4.0.zip.sha256` from **Releases**. The automatic source archives on GitHub have different checksums. Verify the ZIP before extracting it. Run the setup commands from the extracted folder containing `phase2`.
+
+For [Antigravity](https://antigravity.google/download/), install the desktop app and the [official CLI](https://antigravity.google/docs/cli/reference/) and sign in. AgentLink verifies the exact supported `agy 1.6.4` builds for Google quota checks and CLI project access. Third-party executables are not bundled. Check that `tools.googleCli` says `verified`. If the file is missing or different, stop and check your installation.
+
+**DeepSeek only** — omit `--with-antigravity` from both the check and the install commands. Open [DeepSeek Harness](https://www.deepseek.com/en/download/) once and configure its provider. You can skip the Google CLI and receiver steps.
+
+### Windows
+
+In PowerShell, compare the hash below with the SHA-256 on the release page.
+
+~~~powershell
+Get-FileHash -LiteralPath .\AgentLink-4.4.0.zip -Algorithm SHA256
+~~~
+
+After extraction, place the verified Windows CLI at `work\agentlink-tools\agy.exe` inside the release directory if using Antigravity. For a Microsoft Store installation of Codex, run the following preflight.
+
+~~~powershell
+$node = Join-Path $HOME '.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe'
+if (-not (Test-Path -LiteralPath $node)) { $node = (Get-Command node.exe -ErrorAction Stop).Source }
+$base = Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1 -ExpandProperty InstallLocation
+$codex = Join-Path $base 'app\resources\codex.exe'
+& $node --version
+& $node --no-warnings .\phase2\setup.cjs --check --codex $codex --with-antigravity
+~~~
+
+For a different installation, set `$codex` to the absolute path to your installed `codex.exe` instead of using the two Store lookup lines. Restricted Windows terminal tests also need the Codex-bundled Node runtime. Check `tools.testNode`.
+
+After a successful check, read the notice and license. If your use is permitted and you choose to install, run this in the same PowerShell session.
+
+~~~powershell
+& $node --no-warnings .\phase2\setup.cjs --install --acknowledge-notice --codex $codex --with-antigravity
+~~~
+
+The skill goes in `~/.codex/skills/agentlink`. Local state goes in `~/Documents/Codex/AgentLink`.
+
+### macOS preview
+
+Verify the download in Terminal.
+
+~~~sh
+shasum -a 256 -c AgentLink-4.4.0.zip.sha256
+~~~
+
+Look for `OK`. For Google, the installer checks `work/agentlink-tools/agy` first, then `~/.local/bin/agy`. Both Apple silicon and Intel CLI builds have been checked. Only the Apple silicon Harness package layout has been inspected.
+
+After extraction, run the offline self-test and preflight.
+
+~~~sh
+node --version
+node --no-warnings --test phase2/macos.test.cjs
+node --no-warnings phase2/setup.cjs --check --with-antigravity
+~~~
+
+The Mac self-test should have no failures or skips on a Mac. It uses temporary files and synthetic sessions. The installer looks for the Codex executable in ChatGPT.app and Codex.app under `/Applications` and `~/Applications`. If needed, insert `--codex "/absolute/path/to/codex"` immediately before `--with-antigravity` in both commands, using the real executable. Keep Gatekeeper enabled. Setup does not require Full Disk Access.
+
+After a successful check, read the notice and license. If your use is permitted and you choose to install, run the following.
+
+~~~sh
+node --no-warnings phase2/setup.cjs --install --acknowledge-notice --with-antigravity
+~~~
+
+The skill goes in `~/.agents/skills/agentlink`. Local state goes in `~/Library/Application Support/AgentLink`. The installer records absolute paths. Keep the release folder and Node installation in place.
+
+## Connect one target
+
+**Antigravity.** If you installed the Google option, review and enable **AgentLink · 反重力收发** in Antigravity's Automations panel. This is the [local receiver](https://antigravity.google/docs/sidecars/) in `~/.gemini/config/sidecars/agentlink`. You must enable it yourself the first time. Approve only the specific operation you recognize. Keep the normal sandbox settings.
+
+**DeepSeek Harness.** The optional desktop plugin helps an already open Harness window display new messages. Without the plugin, the independent SDK can save a reply while the open sidebar still looks unchanged. First run `node --no-warnings phase2/desktop-setup.cjs --check` from the release directory. On Windows you can replace `node` with `& $node` in PowerShell. Review the change before replacing `--check` with `--enable`. It backs up the desktop configuration and adds a local plugin. Check again for `desktopPlugin=ready`. To remove AgentLink's plugin entry, use `--disable`. Keep the backup private.
+
+### Verify a real conversation
+
+1. Open your project in Codex. Ask `$agentlink` to show the current pairing and switches. If the skill was installed after the chat began, open a new Codex chat to load it.
+2. Ask to pair **one** target. Confirm the project or workspace and the dedicated conversation before creating or binding it. Two folders with the same name can be different projects. Use the verified mapping, never the most recent title.
+3. Ask Codex to send “Reply with only Maple Seven.” Check the matching conversation and reply. Then ask in that same conversation “What was the phrase from my previous message?” Leave the phrase out of the follow-up.
+4. Check the reply, its visibility in the already open desktop window and its persistence after reopening the conversation separately. A CLI conversation may have a different entry point. If a reply is missing from the sidebar, inspect the original job. Do not resend it to force a refresh.
+
+## Control delegation
+
+You can ask Codex to change a setting in plain language. To check without changing anything, ask it to run the installed client from the relevant Codex chat. A standalone terminal lacks the originating chat identity. Do not supply a fabricated thread ID.
+
+| Request | Installed client command |
+| --- | --- |
+| Show the current pairing and recent jobs | `status` |
+| Show all local mappings for this provider | `projects` or `ds-projects` |
+| Check each automation switch | `auto status` and `delivery status` |
+| Allow or stop autonomous Antigravity work | `auto on` or `auto off` |
+| Allow or stop candidate delivery | `delivery on` or `delivery off` |
+| Check silent wake permissions | `wake antigravity status` and `wake deepseek status` |
+| Check Codex only or both subscriptions | `codex-quota` or `quota` |
+| Inspect DeepSeek locally | `ds-status` |
+| Summarize this chat's autonomous work over 24 hours | `worklog 24` |
+
+Autonomous work, candidate delivery and the two silent wake permissions start **off**. The switches apply to the local user. New pairings still require approval. You can request local-only work for a single task. A manual request to contact a target may consume quota even with automation off.
+
+With autonomous work enabled, Codex may ask a paired Antigravity conversation to review a sanitized question or run a specific reviewed offline Node test. Independent drafts also require candidate delivery to be enabled. Codex checks each draft before using it. The bridge never automatically applies a returned patch. A reply saying “passed” alone cannot verify a test run.
+
+Discussion rounds have no default count limit. Ask for a specific maximum if you want one. Codex stops when the issue is settled, there is no useful progress, or a user decision is needed. A normal discussion has a 10-minute total budget. Verified persistent mode can remove that overall limit. Per-request timeouts, quota protection, explicit limits and stops still apply.
+
+Silent wake is limited. An eligible existing Antigravity CLI pairing can support a manual text request when the receiver is offline and still enabled. DeepSeek can use an SDK process without opening a desktop window. Neither setting grants permission to create sessions, change files or spend money.
+
+## Quotas and privacy
+
+AgentLink uses the accounts and routes you configure with each provider. Providers decide how a request is billed. No subscription or credits are included. A remaining percentage cannot predict an exact number of tasks.
+
+- **2% or less in any reported subscription window pauses that subscription**, including a window whose usual reminder is disabled. Codex reaching the floor stops new collaboration and delegation. Only the selected Google group pauses when its quota alone reaches the floor. Wallet balances and promotional credit have no percentage conversion.
+- Each affected window needs a newer valid reading above 2% to resume. A reset time, a social post and a missing reading cannot clear a pause. In-flight requests may still finish. Blocked tasks are never replayed automatically.
+- Reminders and extra delegation have separate thresholds. For example, you can ask for a reminder at 10% and extra work for Antigravity only below 10%, subject to its reserve and your permissions. Extra delegation is optional and off by default.
+- Eligible concurrent requests can share a quota read. Pairings, messages and permissions stay separate. A sample is valid for 90 seconds. If a previous usable sample has expired or has 15 seconds or less left, an eligible autonomous request can refresh once before entering the queue. It waits up to 30 seconds and checks the pairing, permissions and limits again.
+
+Only share information appropriate for the selected provider. Discussion content, task metadata, project names or paths and approved test files may reach it. Local state can contain pairings, messages, settings and quota samples. Native apps may retain their own conversations. Disabling a switch does not delete these records. The optional X announcement check uses a public index and starts off.
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| `refreshState=timeout` or `offline` | The client did not get a timely receiver response. Check the receiver. Do not report a cached value as current. |
+| `refreshState=completed` | Check each provider's `reading` and `paused` fields. A completed check can still have missing data. |
+| `reading=timeout`, `expired`, `incomplete` or `unavailable` | The upstream check timed out, the sample expired, a window is missing, or no usable result arrived. None means zero balance. |
+| `refresh-quota`, `auto-quota` or `dispatch-changed` | A reading was missing, a known limit prevented automatic work, or the request changed. Stop and inspect the current status. Do not resend the job. |
+| `sent` with no verified reply | Wait on the same job. For Harness, `ds-inspect` can check persistence independently of the desktop display. |
+| `anthropic-restricted` or `policy-integrity` | Stop. Check the configured route, fallback models and the original complete package. Do not bypass the restriction or combine versions. |
+
+For a Windows offline regression run, use `& $node --no-warnings --test --test-concurrency=5 "./phase2/*.test.cjs"` in PowerShell. On macOS use the Mac self-test above. Report versions, the stage that failed and a short redacted error code. Never publish logs, conversation IDs, account details, pairing databases, configuration backups or credentials.
+
+AgentLink is independent of the providers named above. See the [license](LICENSE) for the full terms.
