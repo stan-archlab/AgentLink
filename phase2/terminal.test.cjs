@@ -19,6 +19,7 @@ function setup(t,code,options={}){
   const s=openStore(config),w=openStore(config);
   const calls=[];
   const api={quota:async()=>({google:{at:Date.now(),gemini:{'5h':{fraction:.6,reset:null},weekly:{fraction:.7,reset:null}}}}),
+    metadata:async conversationId=>({conversationId,model:'gemini'}),
     sendAg:async(text,peer)=>{assert.equal(peer,target);calls.push(text);}};
   const home=path.join(dir,'p'),data=path.join(home,'.gemini','antigravity','sidecar_data','agentlink','data');
   fs.mkdirSync(data,{recursive:true});

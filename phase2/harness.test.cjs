@@ -22,6 +22,31 @@ function setup(t){
   t.after(()=>{for(const a of instances)a.close();fs.rmSync(root,{recursive:true,force:true});});
   return {a:open(),cfg,open,next,source,other,calls,runtime,workspace,active:v=>{active=v;},advance:ms=>{clock+=ms;}};
 }
+test('DeepSeek 配对和派发均核实来源，拒绝时不走另一入口，已配对的会话保持原状',async t=>{
+  const {a,open,calls}=setup(t);
+  const k=a.status().threadKey,code='anthropic-restricted';
+  const refused=open(undefined,undefined,undefined,{origin:async()=>{throw Object.assign(Error(code),{code});}});
+  await assert.rejects(refused.pair(true,k,'测试'),{code});
+  assert.equal(calls.length,0);assert.equal(a.status().binding,'unbound');
+  await a.pair(true,k,'测试');
+  await assert.rejects(refused.ask(k,'核对'),{code});
+  assert.equal(calls.length,1);assert.equal(a.status().binding,'ready');
+  await a.ask(k,'核对');assert.equal(calls.length,2);assert.equal(a.status().binding,'bound');
+});
+test('DeepSeek 来源在交题后切换为受限模型时不登记成功，也不允许接续',async t=>{
+  const {a,open,calls}=setup(t);
+  const k=a.status().threadKey,code='anthropic-restricted';
+  await a.pair(true,k,'测试');
+  const switched=open(undefined,undefined,undefined,{origin:async()=>{
+    if(calls.length>1)throw Object.assign(Error(code),{code});
+    return false;
+  }});
+  await assert.rejects(switched.ask(k,'核对'),{code});
+  assert.equal(a.status().latest.status,'failed');
+  assert.equal(a.status().binding,'ready');
+  await assert.rejects(a.ask(k,'继续',a.status().latest.id),/unknown-job/);
+  assert.equal(calls.length,2);
+});
 test('DeepSeek 首次按工作区和聊天一对一配对，复用工作区，同名目录和其他聊天隔离',async t=>{
   const {a,open,next,other,calls,source}=setup(t);
   const plan=a.status();assert.equal(plan.binding,'unbound');assert.equal(calls.length,0);
@@ -75,7 +100,7 @@ test('独立进程的客户端可以本地查开关，预览不依赖已登录�
   const {a,cfg,source}=setup(t);
   const run=(args,thread=source)=>JSON.parse(require('node:child_process').execFileSync(process.execPath,['--no-warnings',path.join(cfg.root,'client.cjs'),...args],
     {env:{...process.env,CODEX_THREAD_ID:thread},stdio:'pipe',encoding:'utf8',cwd:cfg.project,windowsHide:true}));
-  for(const n of ['client','routing','assignment','project','quota','monitor','store','discussion','receipt','x-news','harness','harness-host'])
+  for(const n of ['use-policy','client','routing','assignment','project','quota','monitor','store','delivery','discussion','receipt','x-news','harness','harness-host'])
     fs.copyFileSync(path.join(__dirname,n+'.cjs'),path.join(cfg.root,n+'.cjs'));
   fs.writeFileSync(path.join(cfg.root,'pair.json'),JSON.stringify({...cfg,ag:randomUUID(),codex:randomUUID()}));
   assert.equal(run(['ds-status']).threadKey,a.status().threadKey);

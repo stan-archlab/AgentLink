@@ -305,7 +305,10 @@ function routing(sql,here,now,home){
   function notSent(j,reason){
     transaction(()=>{
       const failed=change("UPDATE jobs SET status='failed',issue=? WHERE id=? AND source=? AND project=? AND status='sending'",reason,j.id,j.source,j.project);
-      if(failed)releaseUnsent(j.id,true);
+      if(failed){
+        releaseUnsent(j.id,true);
+        if(j.action==='test')change("UPDATE test_runs SET state='blocked',issue=?,permit=NULL WHERE job=? AND state='dispatched'",reason,j.id);
+      }
     });
   }
   // An explicit, read-only capability check, restricted to the caller's
@@ -327,10 +330,11 @@ function routing(sql,here,now,home){
       mismatch?'project-mismatch':meta?.projectId?'available':'not-reported');
     change("UPDATE route_checks SET state=?,hasProject=? WHERE token=? AND state='checking' AND deadline>?",state,meta?.projectId?1:0,row.token,now());
   }
-  function inspection(source,token){
+  function inspection(source,token,target){
     thread(source);
-    const result=q('SELECT state,hasProject,deadline FROM route_checks WHERE source=? AND project=? AND token=?',source,here.key,token);
+    const result=q('SELECT state,hasProject,deadline,target FROM route_checks WHERE source=? AND project=? AND token=?',source,here.key,token);
     check(result,'unknown-check');
+    if(target)check(result.target===target&&binding(source)?.target===target,'wrong-thread');
     return {state:now()>=result.deadline?'expired':result.state,projectIdAvailable:!!result.hasProject};
   }
   return {thread,binding,placement,location,proposed,pairPlan,setAlias,describe,list,begin,releaseUnsent,expireReservations,candidate,confirm,checkNative,notSent,inspect,nextCheck,finishCheck,inspection};

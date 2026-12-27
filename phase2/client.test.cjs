@@ -11,7 +11,7 @@ test('安装布局下从环境识别线程，命令行只取本线程结果，�
   const store=openStore(config);
   t.after(()=>{store.close();fs.rmSync(root,{force:true,recursive:true});});
   fs.mkdirSync(path.join(root,'replies'));
-  for(const f of ['client.cjs','store.cjs','routing.cjs','assignment.cjs','receipt.cjs','discussion.cjs','x-news.cjs','project.cjs','monitor.cjs','quota.cjs'])fs.copyFileSync(path.join(__dirname,f),path.join(root,f));
+  for(const f of ['use-policy.cjs','client.cjs','store.cjs','routing.cjs','assignment.cjs','receipt.cjs','discussion.cjs','delivery.cjs','x-news.cjs','project.cjs','monitor.cjs','quota.cjs'])fs.copyFileSync(path.join(__dirname,f),path.join(root,f));
   fs.writeFileSync(path.join(root,'pair.json'),JSON.stringify(config));
   const run=(args,id=config.codex)=>JSON.parse(execFileSync(process.execPath,['--no-warnings',path.join(root,'client.cjs'),...args],
     {cwd:root,windowsHide:true,stdio:'pipe',env:{...process.env,CODEX_THREAD_ID:id}}));
@@ -57,7 +57,7 @@ test('另一个进程从不同目录发问，等回信，保留中文和弯引�
   fs.mkdirSync(replies);
   const store=openStore(config);
   t.after(()=>{store.close();fs.rmSync(root,{recursive:true,force:true});});
-  for(const f of ['client.cjs','store.cjs','routing.cjs','assignment.cjs','receipt.cjs','discussion.cjs','x-news.cjs','project.cjs','monitor.cjs','quota.cjs'])fs.copyFileSync(path.join(__dirname,f),path.join(root,f));
+  for(const f of ['use-policy.cjs','client.cjs','store.cjs','routing.cjs','assignment.cjs','receipt.cjs','discussion.cjs','delivery.cjs','x-news.cjs','project.cjs','monitor.cjs','quota.cjs'])fs.copyFileSync(path.join(__dirname,f),path.join(root,f));
   fs.writeFileSync(path.join(root,'pair.json'),JSON.stringify(config));
   const sent=[];
   const api={quota:async()=>({google:{at:Date.now(),gemini:{'5h':{fraction:.9,reset:null},weekly:{fraction:.8,reset:null}}}}),sendAg:async text=>{
@@ -90,7 +90,7 @@ test('命令行区分项目位置选择与按线程确认，项目键不能代�
   fs.mkdirSync(cwd);
   const store=openStore(config);store.start();
   t.after(()=>{store.close();fs.rmSync(root,{recursive:true,force:true});});
-  for(const f of ['client.cjs','store.cjs','routing.cjs','assignment.cjs','receipt.cjs','discussion.cjs','x-news.cjs','project.cjs','monitor.cjs','quota.cjs'])fs.copyFileSync(path.join(__dirname,f),path.join(root,f));
+  for(const f of ['use-policy.cjs','client.cjs','store.cjs','routing.cjs','assignment.cjs','receipt.cjs','discussion.cjs','delivery.cjs','x-news.cjs','project.cjs','monitor.cjs','quota.cjs'])fs.copyFileSync(path.join(__dirname,f),path.join(root,f));
   fs.writeFileSync(path.join(root,'pair.json'),JSON.stringify(config));
   const run=(...args)=>JSON.parse(execFileSync(process.execPath,['--no-warnings',path.join(root,'client.cjs'),...args],{
     cwd,windowsHide:true,stdio:'pipe',env:{...process.env,CODEX_THREAD_ID:config.codex}
@@ -121,7 +121,7 @@ test('候选复验的 CLI 必须同时匹配原线程、当前项目、显式同
   const [C,A,B,D]=[1,2,3,4].map(n=>'00000000-0000-0000-0000-00000000000'+n);
   const config={root,project,codex:C,ag:A,brain:path.join(base,'chats')};
   for(const dir of [root,cwd,project,path.join(config.brain,B,'scratch')])fs.mkdirSync(dir,{recursive:true});
-  for(const file of ['client','store','routing','assignment','receipt','discussion','x-news','project','monitor','quota'])fs.copyFileSync(path.join(__dirname,file+'.cjs'),path.join(root,file+'.cjs'));
+  for(const file of ['use-policy','client','store','delivery','routing','assignment','receipt','discussion','x-news','project','monitor','quota'])fs.copyFileSync(path.join(__dirname,file+'.cjs'),path.join(root,file+'.cjs'));
   fs.writeFileSync(path.join(root,'pair.json'),JSON.stringify(config));
   const worker=openStore(config),client=openStore(config,Date.now,cwd);
   t.after(()=>{worker.close();client.close();fs.rmSync(base,{recursive:true,force:true});});
@@ -156,7 +156,7 @@ test('用户入口实时识别 Plus 升降级，变化只报一次且不覆盖�
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'AgentLink 套餐 '));
   const config={root,project:root,codex:'11111111-1111-1111-1111-111111111111',ag:'22222222-2222-2222-2222-222222222222'};
   const worker=openStore(config);
-  for(const file of ['client','store','routing','assignment','receipt','discussion','x-news','project','monitor','quota'])fs.copyFileSync(path.join(__dirname,file+'.cjs'),path.join(root,file+'.cjs'));
+  for(const file of ['use-policy','client','store','delivery','routing','assignment','receipt','discussion','x-news','project','monitor','quota'])fs.copyFileSync(path.join(__dirname,file+'.cjs'),path.join(root,file+'.cjs'));
   fs.writeFileSync(path.join(root,'pair.json'),JSON.stringify(config));
   const exec=require('node:util').promisify(require('node:child_process').execFile);
   const run=async(...args)=>JSON.parse((await exec(process.execPath,['--no-warnings',path.join(root,'client.cjs'),...args],

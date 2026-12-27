@@ -6,6 +6,7 @@ const {spawn,execFile}=require('node:child_process');
 const {randomBytes,randomUUID}=require('node:crypto');
 const {check,uuid,routeKey,realPath}=require('./routing.cjs');
 const discussion=require('./discussion.cjs');
+const policy=require('./use-policy.cjs');
 const jobKey=()=>randomBytes(8).toString('hex');
 const keyOK=s=>typeof s==='string'&&/^[0-9a-f]{16}$/.test(s);
 const sessionOK=s=>typeof s==='string'&&s.startsWith('session-')&&uuid(s.slice(8));
@@ -55,6 +56,7 @@ function overlay(){
     '- insert:\n    - id: agentlink-harness\n      name: '+JSON.stringify(moduleURL)+'\n';
 }
 async function invoke(input,cwd){
+  policy.host();
   runtimeRequest(input);
   const {exe,cli}=installed();
   const keep=/^(SystemRoot|WINDIR|TEMP|TMP|Path|PATHEXT|ComSpec|USERPROFILE|USERNAME|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|SystemDrive|OS|PROCESSOR_ARCHITECTURE|HTTPS?_PROXY|NO_PROXY|ALL_PROXY)$/i;
@@ -107,6 +109,13 @@ function link(config,folder,source,options={}){
   const {key:project,label}=require('./store.cjs').area(folder);
   const threadKey=uuid(source)?routeKey(project,source,'deepseek'):null;
   const requireSource=()=>check(threadKey,'wrong-thread');
+  async function checkOrigin(ask=false){
+    policy.host();
+    // The legacy time-mode callback is only meaningful for a turn. The
+    // installed client also checks source eligibility before a new pairing.
+    try{return await (options.origin??(ask?persistent:null))?.();}
+    catch(e){if(e.code===policy.code)throw e;return false;}
+  }
   const dbFile=path.join(config.root,'partners.sqlite');
   const st=fs.lstatSync(dbFile,{throwIfNoEntry:false});
   check(!st||st.isFile()&&st.nlink===1,'invalid-install');
@@ -126,6 +135,7 @@ function link(config,folder,source,options={}){
     catch(e){db.exec('ROLLBACK');throw e;}
   }
   function wake(agent,value){
+    if(value!==false)policy.host();
     check(['deepseek','antigravity'].includes(agent),'invalid-agent');
     if(value!==undefined){
       check(typeof value==='boolean','invalid-arguments');
@@ -210,6 +220,7 @@ function link(config,folder,source,options={}){
     check(!route(),'already-bound');
     const title=label+' · '+(name||source.slice(-8));
     discussion.checkSanitized({topic:title});
+    await checkOrigin();
     const grant=await access(once);
     if(runtime===invoke&&!options.desktopOnly&&!grant.resident)installed();
     const lock=pairLock();
@@ -227,17 +238,20 @@ function link(config,folder,source,options={}){
         if(error.notStarted===true)change("DELETE FROM ds_routes WHERE session=? AND state='unconfirmed'",data.session);
         throw error;
       }
+      policy.route(v);
       confirm(data,v,data.key);
       return {...status(),transport:v.transport||'harness-sdk',desktopVisibility:visibility(v)};
     }finally{lock.close();}
   }
   async function inspect(key,once=false){
     requireSource();check(key===threadKey,'thread-approval-required');
+    await checkOrigin();
     const r=route();check(r,'project-unbound');const grant=await access(once);
     const data=runtimeRequest({key:jobKey(),op:'check',session:r.session,workspace:r.workspace});
     const lock=r.state==='unconfirmed'?pairLock():null;
     try{
       const v=await dispatch(data,grant);
+      policy.route(v);
       check(match(v,r,data.key),'harness-unverified');
       if(r.state==='unconfirmed')confirm(r,v,data.key);
       const info=status();
@@ -248,11 +262,13 @@ function link(config,folder,source,options={}){
   }
   async function present(key){
     requireSource();check(key===threadKey,'thread-approval-required');
+    await checkOrigin();
     const r=route();check(r&&['ready','bound'].includes(r.state),'project-unbound');
     check(resident(),'desktop-plugin-offline');
     check(!q("SELECT 1 FROM ds_jobs WHERE session=? AND status='running' AND deadline>?",r.session,now()),'busy');
     const req=runtimeRequest({key:jobKey(),op:'present',session:r.session,workspace:r.workspace});
     const v=await desktop.request(config.root,req,folder);
+    policy.route(v);
     check(match(v,r,req.key)&&v.activated===true,'harness-unverified');
     return {...status(),member:true,activated:true,transport:v.transport,desktopVisibility:visibility(v)};
   }
@@ -262,7 +278,7 @@ function link(config,folder,source,options={}){
     const id=jobKey(),p=settings(),start=now();
     const request=runtimeRequest({op:'ask',session:r.session,workspace:r.workspace,key:id,question,deadline:start+p.timeoutMinutes*60000});
     const grant=await access(once);
-    const keep=await persistent().catch(()=>false);
+    const keep=await checkOrigin(true);
     if(!grant.resident&&!grant())check(await online(),'wake-required');
     const latest=settings();
     request.deadline=Math.min(request.deadline,start+latest.timeoutMinutes*60000);
@@ -290,14 +306,17 @@ function link(config,folder,source,options={}){
         const limits=settings(),row=q("SELECT 1 FROM ds_jobs WHERE id=? AND status='running'",id);
         return !!row&&now()<Math.min(request.deadline,start+limits.timeoutMinutes*60000)&&(limits.maxRounds==null||job.round<=limits.maxRounds);
       });
+      policy.route(v);
       check(match(v,r,id)&&v.completed===true&&typeof v.body==='string'&&v.body.trim()&&v.body.length<=6000,'harness-unverified');
-      check(now()<request.deadline,'expired');
+      const returned=now();
+      check(returned<request.deadline,'expired');
+      await checkOrigin();
       atomic(()=>{
-        check(change("UPDATE ds_jobs SET status='received',ended=? WHERE id=? AND status='running'",now(),id),'harness-unverified');
+        check(change("UPDATE ds_jobs SET status='received',ended=? WHERE id=? AND status='running'",returned,id),'harness-unverified');
         if(typeof v.replyProof==='string'&&/^[a-f0-9]{64}$/.test(v.replyProof))change('INSERT INTO ds_receipts VALUES(?,?,?)',id,v.replyProof,v.transport||'harness-sdk');
         change("UPDATE ds_routes SET state='bound' WHERE session=? AND state='ready'",r.session);
       });
-      return {...job,status:'received',body:v.body,model:v.model,durationMs:now()-start,
+      return {...job,status:'received',body:v.body,model:v.model,durationMs:returned-start,
         transport:v.transport||'harness-sdk',desktopVisibility:visibility(v),persistence:'unverified'};
     }catch(e){
       change("UPDATE ds_jobs SET status=?,ended=? WHERE id=? AND status='running'",now()>=request.deadline?'expired':'failed',now(),id);

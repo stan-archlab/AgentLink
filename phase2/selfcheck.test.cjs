@@ -15,6 +15,7 @@ function setup(t){
   const s=openStore(cfg),w=openStore(cfg);
   const calls=[];
   const api={quota:async()=>({google:{at:Date.now(),gemini:{'5h':{fraction:.8,reset:null},weekly:{fraction:.8,reset:null}}}}),
+    metadata:async conversationId=>({conversationId,model:'gemini'}),
     sendAg:async(text,peer)=>{assert.equal(peer,target);calls.push(text);}};
   w.start({base:project,home:dir});
   t.after(()=>{s.close();w.close();fs.rmSync(dir,{recursive:true,force:true,maxRetries:3});});
@@ -35,6 +36,18 @@ function setup(t){
   }
   return {root,project,cfg,api,s,w,calls,cmd,run,reply,dispatch,plan};
 }
+test('自检派发在来源或目标受限时停止，执行凭证不保留可运行状态',async t=>{
+  const f=setup(t),good=f.api.quota;
+  f.api.quota=async()=>({...await good(),origins:new Map([[source,{id:source,restricted:true}]])});
+  const before=await f.dispatch();
+  f.api.quota=good;f.api.metadata=async()=>({conversationId:target,model:'Claude'});
+  const after=await f.dispatch();
+  for(const job of [before,after]){
+    const r=f.s.read(source,job.id);
+    assert.equal(r.execution.state,'blocked');assert.equal(r.issue,'anthropic-restricted');
+  }
+  assert.equal(f.calls.length,0);
+});
 test('内置额度自检通过标准终端读取安装副本，无启动文件或项目目录依赖，验证同一 8 项',async t=>{
   const f=setup(t),p=f.plan();
   assert.equal(p.method,'selfcheck');assert.equal(p.scope,'installed-quota');
@@ -83,7 +96,7 @@ test('内置自检在取消后不接纳结果，工作区复用须另走项目�
 
 test('自检使用真实 CLI 的独立入口，禁止用户给出任意脚本、选项和额外参数',async t=>{
   const f=setup(t);
-  for(const name of ['client','store','discussion','x-news','project','monitor','quota','receipt','assignment','routing'])fs.copyFileSync(path.join(__dirname,name+'.cjs'),path.join(f.root,name+'.cjs'));
+  for(const name of ['use-policy','client','store','delivery','discussion','x-news','project','monitor','quota','receipt','assignment','routing'])fs.copyFileSync(path.join(__dirname,name+'.cjs'),path.join(f.root,name+'.cjs'));
   fs.writeFileSync(path.join(f.root,'pair.json'),JSON.stringify(f.cfg));
   const cli=async(...args)=>{
     const {stdout}=await require('node:util').promisify(execFile)(process.execPath,['--no-warnings',path.join(f.root,'client.cjs'),...args],{cwd:f.project,windowsHide:true,timeout:6000,env:{...process.env,CODEX_THREAD_ID:source}});

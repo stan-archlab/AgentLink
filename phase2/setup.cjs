@@ -3,10 +3,11 @@
 // pairs. Neither the installer nor a dry run starts a remote agent.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {check}=require('./routing.cjs');
-const shared=['store.cjs','routing.cjs','assignment.cjs','receipt.cjs','discussion.cjs','project.cjs',
+const policy=require('./use-policy.cjs');
+const shared=['use-policy.cjs','store.cjs','delivery.cjs','routing.cjs','assignment.cjs','receipt.cjs','discussion.cjs','project.cjs',
   'quota.cjs','x-news.cjs','monitor.cjs','ag-cli.cjs','readers.cjs','worker.cjs','transport.cjs','alert.cjs'];
 const files={
-  client:[...shared,'client.cjs','standby.cjs','harness.cjs','harness-runtime.mjs','harness-host.cjs','harness-desktop.mjs'],
+  client:[...shared,'client.cjs','work-summary.cjs','standby.cjs','harness.cjs','harness-runtime.mjs','harness-host.cjs','harness-desktop.mjs'],
   worker:[...shared,'test-link.cjs','run-test.cjs','terminal.cjs','terminal-runner.cjs','quota.test.cjs']
 };
 const stat=p=>fs.lstatSync(p,{throwIfNoEntry:false});
@@ -22,6 +23,7 @@ function ensurePath(p,create,dirs){
   else if(create){fs.mkdirSync(p);dirs.push(p);}
 }
 function setup({home,project,node,exe,google=false,approved=false}){
+  policy.host();
   check([home,project,node,exe].every(p=>typeof p==='string'&&path.isAbsolute(p)),'absolute-paths-required');
   check(path.basename(exe).toLowerCase()==='codex.exe','invalid-codex');
   check(typeof google==='boolean'&&typeof approved==='boolean','invalid-option');
@@ -99,8 +101,12 @@ async function capabilities({home,project,google=false}){
   return {googleCli,testNode,harness};
 }
 async function main(){
+  console.error(policy.notice);
   try{
-    const [action,flag,exe,extra,...rest]=process.argv.slice(2);
+    policy.host();
+    const [action,...args]=process.argv.slice(2);
+    if(action==='--install')check(args.shift()==='--acknowledge-notice','notice-required');
+    const [flag,exe,extra,...rest]=args;
     check(process.platform==='win32'&&Number(process.versions.node.split('.')[0])>=24,'requires-windows-node24');
     check(['--check','--install'].includes(action)&&flag==='--codex'&&exe&&
       (extra===undefined||extra==='--with-antigravity')&&!rest.length,'usage');
@@ -110,7 +116,7 @@ async function main(){
     console.log(JSON.stringify({installed:result.installed,files:result.count,antigravity:!!extra,initialPairs:0,autoDelegate:false,wake:false,tools}));
   }catch(e){
     console.error(JSON.stringify({error:/^[\w-]+$/.test(e.code||'')?e.code:'setup-failed',
-      usage:'node phase2/setup.cjs --check|--install --codex <codex.exe> [--with-antigravity]'}));
+      usage:'node phase2/setup.cjs (--check | --install --acknowledge-notice) --codex <codex.exe> [--with-antigravity]'}));
     process.exitCode=1;
   }
 }

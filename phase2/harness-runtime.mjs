@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 const {runtimeRequest}=createRequire(import.meta.url)('./harness.cjs');
+const policy=createRequire(import.meta.url)('./use-policy.cjs');
 export const name='agentlink-harness';
 export const inject=['workspaceRegistry','agents','agentDefaultModel','sessions','sessionTitle','sessionQuery','tools'];
 const fail=code=>{throw Object.assign(new Error(code),{agentlink:code});};
@@ -24,6 +25,7 @@ function proof(id,seq,text){
 export async function perform(ctx,input,cwd,active,controller){
   const pending={mayExist:false};
   try{
+    policy.host();
     runtimeRequest(input);
     return await execute(ctx,input,cwd,active,pending,controller);
   }catch(e){
@@ -37,6 +39,14 @@ async function execute(ctx,input,cwd,active,pending,controller){
   const {key,session,op}=input;
   const ensureActive=()=>{if(!active())fail('harness-request-closed');};
   ensureActive();
+  const choose=()=>{
+    const s=ctx.get('agentDefaultModel').currentSelection();
+    policy.route(s);
+    if(!/^deepseek-(?:official|account)$/.test(s?.provider)||!/^deepseek-[a-z0-9.-]+$/i.test(s?.model))fail('unsupported-provider');
+    return {...s};
+  };
+  const selection=op==='pair'||op==='ask'?choose():null;
+  if(!selection)policy.route(ctx.get('agentDefaultModel')?.currentSelection?.());
   const registry=ctx.get('workspaceRegistry');
   let ws=await registry.resolveByPath(cwd);
   if(op==='pair'&&!ws&&!input.workspace){ensureActive();ws=await registry.create(cwd,path.basename(cwd));}
@@ -48,10 +58,12 @@ async function execute(ctx,input,cwd,active,pending,controller){
     const snapshot=await ctx.get('sessionQuery').observeSession(session);
     try{
       if(snapshot.header.id!==session||!same(snapshot.header.cwd,cwd)||snapshot.header.origin==='subagent')fail('session-mismatch');
+      policy.route(snapshot.header);
       const sessionTitle=snapshot.events.findLast(e=>e.type==='session/title')?.data?.title;
       const end=snapshot.events.findLast(e=>e.type==='turn/end');
       const start=snapshot.events.findLast(e=>e.type==='turn/start');
       const msg=snapshot.events.findLast(e=>e.type==='assistant/message'&&e.seq>start?.seq&&e.seq<end?.seq);
+      for(const meta of [start?.data,msg?.data,msg?.data?.message,end?.data])policy.route(meta);
       const body=msg?.data?.message?.content?.filter(b=>b.type==='text').map(b=>b.text).join('')?.trim();
       const replyProof=end?.data?.reason?.kind==='completed'&&body?proof(session,end.seq,body):null;
       return {...base,sessionTitle,replyProof};
@@ -62,6 +74,7 @@ async function execute(ctx,input,cwd,active,pending,controller){
     const snapshot=await ctx.get('sessionQuery').observeSession(session);
     try{
       if(snapshot.header.id!==session||!same(snapshot.header.cwd,cwd)||snapshot.header.origin==='subagent')fail('session-mismatch');
+      policy.route(snapshot.header);
     }finally{snapshot[Symbol.dispose]();}
   }
   const agents=ctx.get('agents'),sessions=ctx.get('sessions');
@@ -79,18 +92,21 @@ async function execute(ctx,input,cwd,active,pending,controller){
     return match(result.agent);
   };
   if(op==='present'){
-    await resolveDesktop();
+    policy.route(agents.get(session)?.model?.current?.());
+    policy.route((await resolveDesktop()).model?.current?.());
     return {...base,activated:true};
   }
-  const selection=ctx.get('agentDefaultModel').currentSelection();
-  if(!/^deepseek-(?:official|account)$/.test(selection.provider)||!/^deepseek-[a-z0-9.-]+$/i.test(selection.model))fail('unsupported-provider');
   const checkModel=agent=>{
-    const prior=agent.model.current();
-    if(prior&&(prior.provider!==selection.provider||prior.model!==selection.model))fail('model-changed');
+    if(op==='ask'&&typeof agent.model?.current!=='function')fail('unsupported-runtime');
+    for(const model of [choose(),agent.model?.current?.()]){
+      policy.route(model);
+      if(model&&(model.provider!==selection.provider||model.model!==selection.model))fail('model-changed');
+    }
   };
   const root=path.join(path.dirname(process.execPath),'resources','app.asar','dsh','node_modules','@deepseek-ai');
   const loadPart=part=>import(pathToFileURL(path.join(root,'dsh-'+part,'lib','index.js')).href);
   async function send(agent){
+    checkModel(agent);
     const {createUserMessage}=await loadPart('llm');
     checkModel(agent);
     if(agent.status==='running')fail('harness-session-busy');
@@ -105,6 +121,7 @@ async function execute(ctx,input,cwd,active,pending,controller){
     await untilIdle(agent,active);
     await sessions.flush(agent.session);
     ensureActive();
+    checkModel(agent);
     const events=[];
     for(let i=first;i<agent.session.seq;i++)events.push(agent.session.eventAt(i));
     const {body,seq}=answer(events,message.id);
@@ -123,6 +140,7 @@ async function execute(ctx,input,cwd,active,pending,controller){
       const created=await controller.create({sessionId:session,workspaceId:ws.id});
       if(created.sessionId!==session||!ws.sessionIds.includes(session))fail('session-mismatch');
       const agent=await resolveDesktop();
+      checkModel(agent);
       const sessionTitle=await titleAndFlush(agent);
       return {...base,sessionTitle,model:selection.model};
     }
@@ -147,6 +165,7 @@ async function execute(ctx,input,cwd,active,pending,controller){
     const agent=match(handle.agent);
     await untilIdle(agent,active);
     if(create){
+      checkModel(agent);
       const sessionTitle=await titleAndFlush(agent);
       ensureActive();
       await ws.attachSession(session);
@@ -173,6 +192,7 @@ export function answer(events,id){
   for(const e of events){
     if(e.type==='turn/start'){
       if(started)fail('turn-conflict');
+      policy.route(e.data);
       started=true;
     }
     if(e.type==='user/message'&&['user','user-rpc'].includes(e.data?.source?.kind)){
@@ -181,6 +201,8 @@ export function answer(events,id){
     }
     if(e.type==='assistant/message'){
       if(!matched||end)fail('turn-conflict');
+      policy.route(e.data);
+      policy.route(e.data.message);
       const blocks=e.data.message.content;
       if(blocks.some(b=>b.type==='tool-call'||b.type==='tool_call'))fail('unexpected-tool');
       const text=blocks.filter(b=>b.type==='text').map(b=>b.text).join('');
@@ -188,6 +210,7 @@ export function answer(events,id){
     }
     if(e.type==='turn/end'){
       if(!started||end)fail('turn-conflict');
+      policy.route(e.data);
       end=e.data.reason;seq=e.seq;
     }
   }

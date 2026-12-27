@@ -54,11 +54,12 @@ function patch(body,plugin,action){
 }
 function manage(home,action){
   check(['--check','--enable','--disable'].includes(action),'usage');
+  if(action!=='--disable')require('./use-policy.cjs').host();
   const root=path.join(home,'Documents','Codex','AgentLink'),folder=path.join(root,'ds-desktop');
   const scripts=path.join(home,'.codex','skills','agentlink','scripts');
   const profile=path.join(home,'.dsh','profiles','desktop'),file=path.join(profile,'cordis.patch.yml');
   ordinary(profile,true);ordinary(root,true);
-  const parts=['harness-host.cjs','harness-desktop.mjs','harness.cjs','harness-runtime.mjs','routing.cjs','discussion.cjs'];
+  const parts=['harness-host.cjs','harness-desktop.mjs','harness.cjs','harness-runtime.mjs','routing.cjs','discussion.cjs','use-policy.cjs'];
   const payload=parts.map(name=>[name,fs.readFileSync(path.join(__dirname,name))]);
   const hash=createHash('sha256');
   for(const [name,data] of payload){
@@ -128,6 +129,11 @@ function manage(home,action){
 }
 if(require.main===module){
   try{
+    if(process.argv[2]!=='--disable'){
+      const policy=require('./use-policy.cjs');
+      console.error(policy.notice);
+      policy.host();
+    }
     check(process.platform==='win32'&&process.argv.length===3,'usage');
     const home=os.homedir();
     check(!process.env.DSH_HOME||path.resolve(process.env.DSH_HOME).toLowerCase()===path.join(home,'.dsh').toLowerCase(),'custom-harness-home');
