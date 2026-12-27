@@ -27,7 +27,7 @@ function exchange(child,j,text,begin,alive,verify){
     trace.steps=[];
     let total=0,opened=false,settled=false,answer=null;
     let commandIndex=null,ran=false,reportedExit=null,terminalResult=null;
-    const test=j.action==='test',expected=text.split('\n').find(l=>l.startsWith('& '));
+    const test=j.action==='test',expected=text.split('\n').find(l=>l.startsWith('& ')||l.startsWith('/bin/sh '));
     const delivery=j.action==='deliver',reason=tag=>delivery?tag:'cli-failed';
     const passive=new Set(['user_input','agent_response','checkpoint','system_message','system_notification','planner_response','thinking','conversation_summary','task_boundary','finish','ephemeral_message','model_response','tool_call_proposal','status_update']);
     const timeout=setTimeout(()=>fail('cli-timeout'),Math.max(1,Math.min(j.deadline-Date.now(),205000)));

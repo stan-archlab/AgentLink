@@ -23,7 +23,7 @@ test('同一条 X 可同时报告此前重置和预告下一次，周余额、�
   assert.equal(v.x.state,'scheduled');assert.equal(v.x.post,url);assert.equal(v.x.by,by);
   assert.equal(v.x.resetLocal,new Date(by).toLocaleString('zh-CN',{hour12:false}));
   assert.equal(v.codex.windows.weekly.pct,62);assert.equal(v.codex.windows.weekly.reset,normal);
-  assert.equal(v.google.action,'codex');assert.equal(e.xEvent.state,'scheduled');
+  assert.equal(v.google.action,'block');assert.equal(e.xEvent.state,'scheduled');
   assert.match(format(e,at).body,/X.*预告/);
   assert.ok(!JSON.stringify(v).includes('tomorrow'));
   assert.equal(f.record(60,normal,payload()).xEvent,null);
@@ -65,7 +65,7 @@ test('关闭后不再请求、缓存、提示。恢复后可独立刷新，接�
   const f=init(t);assert.equal(f.m.xDue(),true);
   f.record(60,normal,payload());f.move(at+650000);
   assert.equal(f.m.xDue(),true);f.record(58,normal,null);
-  assert.equal(f.m.view().x.fresh,false);assert.equal(f.m.view().google.action,'codex');
+  assert.equal(f.m.view().x.fresh,false);assert.equal(f.m.view().google.action,'block');
   f.m.configure({xMonitor:false});assert.equal(f.m.xDue(),false);
   assert.equal(f.record(65,normal+86400000,payload(f.now())).xEvent,null);
   assert.equal(f.m.view().x.state,'disabled');assert.equal(f.m.view().x.post,undefined);

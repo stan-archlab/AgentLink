@@ -7,10 +7,10 @@ const {openStore}=require('./store.cjs');
 const {tick}=require('./worker.cjs');
 // Use an isolated installation and the real command-line entry point.  No
 // real account, network requests or sidecar delivery are needed for planning.
-function localBalance(t){
+function localBalance(t,clock=Date.now){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'agentlink-balance-'));
   const config={root,project:root,codex:'11111111-1111-1111-1111-111111111111',ag:'22222222-2222-2222-2222-222222222222'};
-  const store=openStore(config);
+  const store=openStore(config,clock);
   t.after(()=>{store.close();fs.rmSync(root,{force:true,recursive:true});});
   for(const file of ['use-policy','client','store','delivery','routing','assignment','receipt','discussion','x-news','project','monitor','quota'])
     fs.copyFileSync(path.join(__dirname,file+'.cjs'),path.join(root,file+'.cjs'));
@@ -25,6 +25,132 @@ function localBalance(t){
   store.start();store.delivery(true);
   return {run,snapshot,store,config};
 }
+test('CLI 在 95 秒后只申请一次读数，等待期间零入队，更新后同一条候选任务正常入队',async t=>{
+  let offset=95000;
+  const {snapshot,store,config}=localBalance(t,()=>Date.now()-offset);
+  snapshot({at:Date.now()-offset});offset=0;store.pulse();
+  const key=store.status(config.codex).threadKey;
+  const args=['--no-warnings',path.join(config.root,'client.cjs'),'auto-deliver',key,config.ag,
+    JSON.stringify({kind:'doc',brief:'检查文案',criteria:'核对遗漏',sanitized:true})];
+  const run=require('node:util').promisify(require('node:child_process').execFile);
+  let refreshed=0,pending;
+  const worker=setInterval(()=>{
+    const wanted=store.meter.wanted();
+    if(wanted>refreshed){
+      pending=store.status(config.codex).jobs.length;refreshed=wanted;
+      const at=Date.now(),bucket={fraction:.75,reset:null};
+      store.meter.record({codex:{at,plan:'pro',codex:{weekly:bucket}},google:{at,gemini:{'5h':bucket,weekly:bucket}}},wanted);
+    }
+  },40);
+  try{
+    const out=await run(process.execPath,args,{cwd:config.root,timeout:6000,windowsHide:true,env:{...process.env,CODEX_THREAD_ID:config.codex}});
+    assert.equal(JSON.parse(out.stdout).status,'pending');
+    assert.equal(refreshed,1);assert.equal(pending,0);
+    assert.equal(store.status(config.codex).jobs.length,1);
+    await assert.rejects(run(process.execPath,args,{cwd:config.root,timeout:6000,windowsHide:true,env:{...process.env,CODEX_THREAD_ID:config.codex}}),e=>e.stderr.includes('busy'));
+    assert.equal(store.meter.wanted(),1);
+    assert.equal(store.status(config.codex).jobs.length,1);
+  }finally{clearInterval(worker);}
+});
+test('后台刷新期间，稍后发起的双端和主控查询复用同一次读数，结束后空闲不补查',async t=>{
+  let time=1800000000000;
+  const {store,config}=localBalance(t,()=>time);
+  let waiting=true,full,host,reads=0;
+  const worker={...store,waiting:()=>waiting?[{channel:'cli'}]:[]};
+  const api={quota:async()=>{
+    reads++;
+    time+=1000;
+    const second=openStore(config,()=>time);
+    try{
+      full=second.meter.request();
+      host=second.meter.requestCodex();
+    }finally{second.close();}
+    time+=17000;
+    const b={fraction:.7};
+    return {google:{at:time,gemini:{'5h':b,weekly:b}},codex:{at:time,plan:'pro',codex:{weekly:b}}};
+  }};
+  await tick(worker,api);
+  const result=store.meter.view();
+  assert.equal(result.done,full);
+  assert.equal(store.meter.codexDone(),host);
+  assert.equal(result.google.reading,'ok');assert.equal(result.codex.reading,'ok');
+  waiting=false;await tick(worker,api);
+  assert.equal(reads,1);assert.equal(store.meter.codexPending(),0);
+  assert.equal(store.status(config.codex).jobs.length,0);
+});
+test('主控读数采集后才到的新查询，不能由先前样本完成',async t=>{
+  let time=1800000000000;
+  const {store}=localBalance(t,()=>time);
+  store.meter.request();
+  const first=store.meter.requestCodex();
+  let later;
+  const api={quota:async()=>{
+    time+=1000;
+    const codex={at:time,plan:'pro',codex:{weekly:{fraction:.8}}};
+    time+=2000;
+    later=store.meter.requestCodex();
+    time+=15000;
+    return {codex};
+  },account:async()=>({codex:{at:time,plan:'pro',codex:{weekly:{fraction:.02}}}})};
+  await tick(store,api);
+  assert.ok(store.meter.codexDone()>=first);
+  assert.ok(store.meter.codexDone()<later);
+  assert.equal(store.meter.codexPending(),later);
+  await tick(store,api);
+  assert.equal(store.meter.codexDone(),later);assert.equal(store.meter.view().codex.paused,true);
+});
+test('已有组件只读 Codex 额度，受限客户端不启动子服务、不触发 Google、不发消息',async t=>{
+  const {snapshot,store,config}=localBalance(t);
+  config.exe=path.join(config.root,'codex.exe');
+  fs.writeFileSync(path.join(config.root,'pair.json'),JSON.stringify(config));
+  fs.writeFileSync(path.join(config.root,'readers.cjs'),"exports.readCodex=async()=>{throw Error('should use receiver')};");
+  const run=require('node:util').promisify(require('node:child_process').execFile);
+  snapshot({at:Date.now()-3000});store.meter.configure({desktopAlert:false});
+  const prev=store.meter.view().google.checked;
+  let calls=0,google=0,problem,busy=false;
+  const api={account:async()=>{calls++;return calls===2?{codex:null,issue:'timeout'}:
+      {codex:{at:Date.now(),plan:'pro',codex:{weekly:{fraction:calls===1?.02:.75}}}};},
+    quota:async()=>{google++;return {};}};
+  const query=async()=>JSON.parse((await run(process.execPath,['--no-warnings',path.join(config.root,'client.cjs'),'codex-quota'],
+    {cwd:config.root,windowsHide:true,timeout:5500,env:{...process.env,CODEX_THREAD_ID:config.codex}})).stdout);
+  const task=setInterval(async()=>{
+    if(busy)return;
+    busy=true;
+    try{await tick(store,api);}catch(e){problem=e;}finally{busy=false;}
+  },40);
+  try{
+    const first=await query();assert.equal(first.refreshed,true);assert.equal(first.codex.paused,true);
+    const empty=await query();assert.equal(empty.refreshed,false);assert.equal(empty.codex.paused,true);
+    assert.equal(empty.codex.reading,'timeout');assert.equal(empty.refreshState,'completed');
+    assert.equal((await query()).codex.paused,false);
+    assert.equal(problem,undefined);assert.equal(calls,3);assert.equal(google,0);
+    assert.equal(store.meter.view().google.checked,prev);assert.equal(store.status(config.codex).jobs.length,0);
+    const request=store.meter.requestCodex();store.meter.request();
+    await tick(store,api);
+    assert.equal(calls,3);assert.equal(google,1);assert.equal(store.meter.codexDone(),request);
+  }finally{clearInterval(task);}
+});
+test('Codex 单独查额会保留已有 Google 读数，空回包不解除暂停，DeepSeek 钱包不产生百分比',t=>{
+  const {run,snapshot,store,config}=localBalance(t);
+  snapshot({at:Date.now()-2000});
+  store.meter.configure({desktopAlert:false});
+  const before=store.meter.view().google.checked;
+  const source=p=>fs.writeFileSync(path.join(config.root,'readers.cjs'),
+    'module.exports.readCodex=async()=>({codex:'+(p==null?'null':"{at:Date.now(),plan:'pro',codex:{weekly:{fraction:"+p+"}}}")+'});');
+  source(.02);
+  const low=run('codex-quota');assert.equal(low.refreshed,true);assert.equal(low.pausePct,2);
+  assert.equal(low.codex.paused,true);
+  source(null);
+  const unknown=run('codex-quota');assert.equal(unknown.refreshed,false);assert.ok(unknown.codex.paused);
+  assert.equal(store.meter.view().google.checked,before);
+  fs.writeFileSync(path.join(config.root,'harness.cjs'),
+    "exports.link=(_cfg,_dir,_key,{settings})=>({ask:async()=>{settings();return {wallet:1};},close(){}});");
+  assert.throws(()=>run('ds-ask','key','test'),e=>e.stderr.toString().includes('codex-paused'));
+  source(.50);
+  assert.equal(run('codex-quota').codex.paused,false);
+  assert.deepEqual(run('ds-ask','key','test'),{wallet:1});
+  assert.equal(store.meter.wanted(),0);
+});
 test('Codex 周剩余低于 20% 才优先让反重力主做，恢复后回到常规分工',t=>{
   const {snapshot,run}=localBalance(t);
   run('configure',JSON.stringify({codexBelowPct:20,googleReservePct:20}));
@@ -47,14 +173,14 @@ test('独立设置 Codex 提醒和加大分工的触发点，正好 10% 只提�
   for(const [c,g,mode,level] of [[10.01,80,'standard','normal'],[10,80,'standard','notice'],
     [9.99,80,'prefer-antigravity','notice'],[9.999,70,'prefer-antigravity','notice'],
     [9,24.999,'standard','notice'],[9,25,'prefer-antigravity','notice'],[9,10,'local','notice'],
-    [1,80,'local','critical'],[0,90,'local','empty'],[null,90,'local','unknown'],[61,88,'standard','normal']]){
+    [2.01,80,'prefer-antigravity','low'],[2,80,'paused','critical'],[1,80,'paused','critical'],[0,90,'paused','empty'],[null,90,'paused','unknown'],[61,88,'standard','normal']]){
     snapshot({plan:'promax',codex:[null,c],gemini:[g,80]});
     const s=run('status');
     assert.equal(s.quota.codex.level,level);
     assert.equal(s.workload.mode,mode,JSON.stringify({c,g}));
     const d=run('decide','deliver','code');
     assert.equal(d.workload.mode,mode);
-    assert.equal(d.action,mode==='local'?'local':'deliver');
+    assert.equal(d.action,mode==='paused'?'pause':mode==='local'?'local':'deliver');
   }
   snapshot();store.meter.configure({codexBelowPct:null});
   assert.equal(run('status').workload.mode,'standard');
@@ -78,12 +204,12 @@ test('自定义分工阈值及双窗口交叉，独立验收矩阵',t=>{
     {"name":"自主开关关闭回退本地","plan":"plus","codex":[15,60],"gemini":[80,80],"enabled":false,"expected":"local"},
     {"name":"Plus五小时缺失回退本地","plan":"plus","codex":[null,60],"gemini":[50,50],"enabled":true,"expected":"local"},
     {"name":"Google五小时缺失回退本地","plan":"pro","codex":[80,50],"gemini":[null,80],"enabled":true,"expected":"local"},
-    {"name":"Pro忽略五小时归零且周满二十走标准","plan":"pro","codex":[0,20],"gemini":[80,80],"enabled":true,"expected":"standard"},
+    {"name":"Pro普通提醒可关闭但真实五小时耗尽必须暂停","plan":"pro","codex":[0,20],"gemini":[80,80],"enabled":true,"expected":"paused"},
     {"name":"Pro本周缺失回退本地","plan":"pro","codex":[90,null],"gemini":[50,50],"enabled":true,"expected":"local"},
     {"name":"Google本周缺失回退本地","plan":"plus","codex":[15,50],"gemini":[60,null],"enabled":true,"expected":"local"},
-    {"name":"Plus五小时恰百分之一回退本地","plan":"plus","codex":[1,80],"gemini":[90,90],"enabled":true,"expected":"local"},
-    {"name":"Plus五小时百分之二且Google均满二十优先反重力","plan":"plus","codex":[2,80],"gemini":[20,20],"enabled":true,"expected":"prefer-antigravity"},
-    {"name":"Pro本周恰百分之一回退本地","plan":"pro","codex":[90,1],"gemini":[90,90],"enabled":true,"expected":"local"},
+    {"name":"Plus五小时恰百分之一暂停","plan":"plus","codex":[1,80],"gemini":[90,90],"enabled":true,"expected":"paused"},
+    {"name":"Plus五小时百分之二且Google均满二十也暂停","plan":"plus","codex":[2,80],"gemini":[20,20],"enabled":true,"expected":"paused"},
+    {"name":"Pro本周恰百分之一暂停","plan":"pro","codex":[90,1],"gemini":[90,90],"enabled":true,"expected":"paused"},
     {"name":"Google五小时恰百分之十回退本地","plan":"plus","codex":[15,50],"gemini":[10,80],"enabled":true,"expected":"local"},
     {"name":"Google本周恰百分之十回退本地","plan":"pro","codex":[50,50],"gemini":[80,10],"enabled":true,"expected":"local"},
     {"name":"Google五小时百分之十一不足二十走标准","plan":"plus","codex":[15,50],"gemini":[11,80],"enabled":true,"expected":"standard"},
@@ -96,7 +222,7 @@ test('自定义分工阈值及双窗口交叉，独立验收矩阵',t=>{
     snapshot(item);
     const d=run('decide','deliver','doc');
     assert.equal(d.workload.mode,item.expected,item.name);
-    assert.equal(d.action,item.expected==='local'?'local':'deliver',item.name);
+    assert.equal(d.action,item.expected==='paused'?'pause':item.expected==='local'?'local':'deliver',item.name);
   }
   assert.equal(run('status').jobs.length,0);
 });
@@ -201,7 +327,8 @@ test('安装布局下从环境识别线程，命令行只取本线程结果，�
   const run=(args,id=config.codex)=>JSON.parse(execFileSync(process.execPath,['--no-warnings',path.join(root,'client.cjs'),...args],
     {cwd:root,windowsHide:true,stdio:'pipe',env:{...process.env,CODEX_THREAD_ID:id}}));
   assert.equal(run(['status']).online,false);
-  assert.equal(run(['quota']).estimates,null);
+  const offline=run(['quota']);
+  assert.equal(offline.estimates,null);assert.equal(offline.refreshState,'offline');
   assert.throws(()=>run(['status'],''));
   let delivered;
   const api={quota:async()=>({google:{at:Date.now(),gemini:{'5h':{fraction:.9,reset:null},weekly:{fraction:.8,reset:null}}}}),sendAg:async x=>{delivered=x;},notifyCodex:async()=>{}};
@@ -353,7 +480,7 @@ test('用户入口实时识别 Plus 升降级，变化只报一次且不覆盖�
   worker.start();
   const timer=setInterval(()=>tick(worker,api),50);
   t.after(()=>{clearInterval(timer);worker.close();fs.rmSync(root,{recursive:true,force:true});});
-  const check=async()=>{const r=await run('quota');assert.ok(r.refreshed);return r.quota;};
+  const check=async()=>{const r=await run('quota');assert.ok(r.refreshed);assert.equal(r.refreshState,'completed');return r.quota;};
   assert.deepEqual((await check()).codex.enabled,['5h','weekly']);
   plan='promax';const upgraded=await check();
   assert.deepEqual(upgraded.codex.enabled,['weekly']);
@@ -364,6 +491,7 @@ test('用户入口实时识别 Plus 升降级，变化只报一次且不覆盖�
   assert.equal(unavailable.lastPlan,'promax');
   assert.equal(unavailable.codex.plan,'unknown');
   assert.equal(unavailable.codex.level,'unknown');
+  assert.equal(unavailable.codex.reading,'unavailable');
   plan='plus';const back=await check();
   assert.equal(back.codex.level,'low');assert.equal(back.planChange.to,'plus');
   assert.equal(alerts.filter(x=>x.alerts.some(b=>b.group==='codex'&&b.window==='5h')).length,2);

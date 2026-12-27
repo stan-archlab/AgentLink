@@ -74,8 +74,10 @@ if(require.main===module){
   (async()=>{
     const home=os.homedir();
     const dir=path.join(home,'.gemini','config','sidecars','agentlink');
-    const expected=path.join(home,'.cache','codex-runtimes','codex-primary-runtime','dependencies','node','bin','node.exe');
-    check(!process.env.CODEX_THREAD_ID&&__dirname===dir&&process.execPath.toLowerCase()===expected.toLowerCase(),'wrong-runner');
+    const apple=process.platform==='darwin';
+    const expected=apple?JSON.parse(fs.readFileSync(path.join(dir,'sidecar.json'),'utf8')).command:path.join(home,'.cache','codex-runtimes','codex-primary-runtime','dependencies','node','bin','node.exe');
+    check(!process.env.CODEX_THREAD_ID&&__dirname===dir&&(apple?
+      process.execPath===expected:process.execPath.toLowerCase()===expected.toLowerCase()),'wrong-runner');
     return run(process.argv.slice(2));
   })().then(text=>console.log(text)).catch(e=>{
     console.error('AgentLink test stopped:',/^[a-zA-Z0-9_-]{1,48}$/.test(e.code||'')?e.code:'test-execution-error');

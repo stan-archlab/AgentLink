@@ -9,11 +9,12 @@ const policy = require('./routing.cjs').policy;
 // Pass the entire prompt as a single argv item without interpreting it in cmd.
 const agent = path.join(os.homedir(),'AppData','Local','Programs','antigravity',
   'resources','bin','language_server.exe');
-const client = path.join(os.homedir(),'.codex','skills','agentlink','scripts','client.cjs');
+const mac=process.platform==='darwin'?require('./mac.cjs'):null;
+const client = mac?mac.locations().client:path.join(os.homedir(),'.codex','skills','agentlink','scripts','client.cjs');
 const systemName = /^(SystemRoot|WINDIR|TEMP|TMP|Path|PATHEXT|ComSpec|USERPROFILE|USERNAME|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|COMMONPROGRAMFILES|SystemDrive|OS|PROCESSOR_ARCHITECTURE)$/i;
 
 const isUuid = value => typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value);
-const localPath = value => typeof value === 'string' && /^[a-z]:[\\/]/i.test(value) && !value.includes('\0');
+const localPath = value => mac?typeof value==='string'&&path.isAbsolute(value)&&!/[\x00-\x1f]/.test(value):typeof value === 'string' && /^[a-z]:[\\/]/i.test(value) && !value.includes('\0');
 const failure = code => Object.assign(new Error(code),{code});
 
 function errorCode(error) {
@@ -34,8 +35,8 @@ function createTransport(config, execFileAsync = promisify(execFile), env = proc
   const {ag, exe, project} = config || {};
   const firstInstall=config?.format===2&&ag===undefined&&config.codex===undefined;
   if ((!firstInstall&&!isUuid(ag)) || !localPath(project) || !localPath(exe)
-      || path.win32.basename(exe).toLowerCase()!=='codex.exe') throw failure('invalid-config');
-  const clean = Object.fromEntries(Object.entries(env).filter(([key])=>systemName.test(key)));
+      || (mac?path.basename(exe)!=='codex':path.win32.basename(exe).toLowerCase()!=='codex.exe')) throw failure('invalid-config');
+  const clean = mac?mac.cleanEnv(env):Object.fromEntries(Object.entries(env).filter(([key])=>systemName.test(key)));
 
   async function run(program, args, cwd, environment) {
     try {
@@ -47,6 +48,10 @@ function createTransport(config, execFileAsync = promisify(execFile), env = proc
       throw failure(errorCode(error));
     }
   }
+  // On macOS the App supplies agentapi in the running sidecar's PATH.
+  const googleEnv=mac?{...clean,...Object.fromEntries(Object.entries(env)
+    .filter(([k])=>/^(?:ANTIGRAVITY|AGENTAPI|SIDECAR)_/.test(k)))}:env;
+  const agentApi=args=>mac?run('agentapi',args,__dirname,googleEnv):run(agent,['agentapi',...args],__dirname,env);
   function checkDelivery(result){
     // Some versions report routing only in a JSON receipt. Plain status
     // lines, titles and message content are not evidence about a model.
@@ -60,13 +65,13 @@ function createTransport(config, execFileAsync = promisify(execFile), env = proc
     if (typeof text!=='string' || !text.trim() || text.startsWith('-') || text.includes('\0')) {
       throw failure('invalid-message');
     }
-    checkDelivery(await run(agent,['agentapi','send-message',target,text],__dirname,env));
+    checkDelivery(await agentApi(['send-message',target,text]));
   }
 
   async function newAg(text,label) {
     if(!label||/[\x00-\x1f]/.test(label)||label.length>120||!text||text.startsWith('-'))throw failure('invalid-creation');
     const title='--title='+label;
-    const result=await run(agent,['agentapi','new-conversation',title,text],__dirname,env);
+    const result=await agentApi(['new-conversation',title,text]);
     checkDelivery(result);
     const ids=[...new Set(String(result.stdout||'').match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/ig)||[])];
     if(ids.length===1)return ids[0].toLowerCase();
@@ -98,7 +103,7 @@ function createTransport(config, execFileAsync = promisify(execFile), env = proc
   async function metadata(target,{routeOnly=false}={}){
     if(!isUuid(target))throw failure('invalid-target');
     let result;
-    try{result=await run(agent,['agentapi','get-conversation-metadata',target],__dirname,env);}
+    try{result=await agentApi(['get-conversation-metadata',target]);}
     catch(e){if(e.code==='unsupported')return null;throw e;}
     let value;
     try{value=JSON.parse(String(result.stdout||''));}

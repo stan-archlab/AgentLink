@@ -18,8 +18,8 @@ test('官方 usage 结构，窗口按 ID 匹配，重置按服务器时刻算，
   assert.equal(view.windows.weekly.seconds,(Date.parse('2030-01-08T00:00:00Z')-at)/1000);
   assert.equal(assess(sample,policy({group:'3p'}),at).windows.weekly.seconds,null);
 });
-test('取两窗口中更严格的一侧，1 和 5 包含边界，0 禁止使用，不能将未知当正常',()=>{
-  for(const [f,w,level,action] of [[.05,.6,'low','ask'],[.8,.01,'critical','codex'],[0,.2,'empty','block'],[.04,.006,'critical','codex'],[.7,.2,'normal','allow']]){
+test('取两窗口中更严格的一侧，2 和 5 包含边界，0 禁止使用，不能将未知当正常',()=>{
+  for(const [f,w,level,action] of [[.05,.6,'low','ask'],[.8,.02,'critical','block'],[0,.2,'empty','block'],[.04,.006,'critical','block'],[.7,.2,'normal','allow']]){
     const v=assess(parse(usage(f,w),at),defaultPolicy,at);
     assert.equal(v.level,level);assert.equal(v.action,action);
   }
@@ -67,7 +67,7 @@ test('估算只统计同一模型组同一窗口未刷新且有可测消耗的�
   assert.equal(estimate(items,current,defaultPolicy,'short',now),null);
 });
 test('部分额度缺失不会因另一窗口进入预警区而放宽派发',()=>{
-  for(const [f,action] of [[.8,'check'],[.09,'check'],[.05,'ask'],[.01,'codex'],[0,'block']]){
+  for(const [f,action] of [[.8,'check'],[.09,'check'],[.05,'ask'],[.01,'block'],[0,'block']]){
     const s=parse(usage(f,.6),at);
     delete s.gemini.weekly;
     const v=assess(s,defaultPolicy,at);
@@ -81,6 +81,10 @@ test('查询失败或敏感的额外字段不会泄漏到结果',async()=>{
   assert.ok(sample.gemini);assert.ok(!JSON.stringify(sample).includes('private'));
   assert.equal(await query(async()=>{throw Error('private');}),null);
   assert.equal(await query(async()=>JSON.stringify({...raw,num_turns:1})),null);
+  const notes=[];
+  assert.equal(await query(async()=>{throw Object.assign(Error('private'),{code:'ETIMEDOUT'});},x=>notes.push(x)),null);
+  assert.equal(await query(async()=>{throw Error('private');},x=>notes.push(x)),null);
+  assert.deepEqual(notes,['timeout']);
 });
 test('10% 先告警，5% 先问，周额度 1% 即使 5h 充足也按周处理',()=>{
   const h=assess(parse(usage(.10,.52),at),defaultPolicy,at);

@@ -7,11 +7,30 @@ const {createHmac,createHash}=require('node:crypto');
 const {run}=require('node:test');
 const sha=data=>createHash('sha256').update(data).digest('hex');
 const stop=reason=>{throw Object.assign(Error(reason),{code:reason});};
+function readFifo(dir){
+  const until=Date.now()+5000,pause=new Int32Array(new SharedArrayBuffer(4));
+  const name=path.join(dir,'start.once'),buf=Buffer.alloc(64);
+  const st=fs.lstatSync(dir);
+  if(!st.isDirectory()||st.uid!==process.getuid()||(st.mode&0o777)!==0o700)stop('test-data-unavailable');
+  const fd=fs.openSync(name,fs.constants.O_RDONLY|fs.constants.O_NONBLOCK|fs.constants.O_NOFOLLOW);
+  try{
+    const pipe=fs.fstatSync(fd);
+    if(!pipe.isFIFO()||pipe.uid!==process.getuid()||(pipe.mode&0o777)!==0o600)stop('test-data-unavailable');
+    while(Date.now()<until){
+      let size=0;
+      try{size=fs.readSync(fd,buf,0,buf.length,null);}catch(e){if(e.code!=='EAGAIN')throw e;}
+      if(size===buf.length)return buf.toString('utf8');
+      if(size||!fs.existsSync(dir))stop('test-stopped');
+      Atomics.wait(pause,0,0,25);
+    }
+    stop('test-stopped');
+  }finally{fs.closeSync(fd);buf.fill(0);}
+}
 function manifest(dir,job,target){
   if(!path.isAbsolute(dir)||!/^[0-9a-f]{16}$/.test(job)||!/^[0-9a-f-]{36}$/.test(target))stop('invalid-request');
   // The terminal holds a read-only, exclusive handle until this program
   // finishes. The receiver moves the ticket before allowing the test to run.
-  const ticket=fs.readFileSync(0,'utf8').trim();
+  const ticket=process.platform==='darwin'?readFifo(dir):fs.readFileSync(0,'utf8').trim();
   if(!/^[a-f0-9]{64}$/.test(ticket))stop('test-stopped');
   const key=Buffer.from(ticket,'hex');
   const file=path.join(dir,'lease.json'),until=Date.now()+5000;

@@ -43,7 +43,7 @@ function state(root){
 }
 function location(secret){
   const name='agentlink-ds-'+sha('ds-v1:'+secret).slice(0,40);
-  return process.platform==='win32'?'\\\\.\\pipe\\'+name:path.join(os.tmpdir(),name+'.sock');
+  return process.platform==='win32'?'\\\\.\\pipe\\'+name:path.join(process.platform==='darwin'?'/tmp':os.tmpdir(),name+'.sock');
 }
 function ledger(root,fn){
   const file=path.join(root,'partners.sqlite'),s=stat(file);

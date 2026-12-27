@@ -1,5 +1,5 @@
 'use strict';
-// One Windows named pipe per approved test while it is outstanding. The
+// One local socket or Windows named pipe per approved test while it is outstanding. The
 // desktop terminal exchanges only a manifest and structured counts. There
 // is no TCP endpoint, command evaluator, general database API or file server.
 const net=require('node:net'),os=require('node:os'),path=require('node:path');
@@ -10,7 +10,7 @@ const fail=code=>Object.assign(Error(code),{code});
 const reason=e=>/^[a-zA-Z0-9_-]{1,48}$/.test(e?.code||'')?e.code:'test-runner-error';
 function address(job,grant,target){
   const name='agentlink-test-'+hash([job,grant,target].join(':')).slice(0,40);
-  return process.platform==='win32'?'\\\\.\\pipe\\'+name:path.join(os.tmpdir(),name+'.sock');
+  return process.platform==='win32'?'\\\\.\\pipe\\'+name:path.join(process.platform==='darwin'?'/tmp':os.tmpdir(),name+'.sock');
 }
 function wire(socket,grant,role,onMessage,onError){
   const mac=(sender,text)=>createHmac('sha256',grant).update(sender+'\n'+text).digest('hex');

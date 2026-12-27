@@ -4,6 +4,27 @@ const assert=require('node:assert/strict');
 const {DatabaseSync}=require('node:sqlite');
 const {meter}=require('./monitor.cjs');
 const {parseCodex}=require('./quota.cjs');
+test('旧版数据库升级后空回包、重开和迟到的旧高额均不解除原有订阅暂停',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const time=1800000000000,now=()=>time;
+  const snapshot=(at,fraction)=>({
+    google:{at,gemini:{'5h':{fraction}},'3p':{weekly:{fraction}}},
+    codex:{at,plan:'pro',codex:{weekly:{fraction}}}
+  });
+  let m=meter(db,now);
+  db.prepare("UPDATE meter SET payload=?,checked=? WHERE id=1").run(JSON.stringify(snapshot(time-2000,.01)),time-2000);
+  const states=()=>[m.view().codex.paused,m.view().google.paused,m.view().googleOther?.paused];
+  assert.deepEqual(states(),[true,true,true]);
+  m.record({});m=meter(db,now);
+  m.record(snapshot(time-3000,.92));assert.deepEqual(states(),[true,true,true]);
+  // Verify the fallback for a partial prior record without source stamps.
+  m.record({});
+  const h=JSON.parse(db.prepare("SELECT detail FROM meter_event WHERE kind='subscription-holds'").get().detail);
+  delete h.codexAt;delete h.googleAt;
+  db.prepare("UPDATE meter_event SET detail=? WHERE kind='subscription-holds'").run(JSON.stringify(h));
+  m.record(snapshot(time-2000,.95));assert.deepEqual(states(),[true,true,true]);
+  m.record(snapshot(time-1000,.9));assert.deepEqual(states(),[false,false,false]);
+});
 function setup(t){
   const db=new DatabaseSync(':memory:');t.after(()=>db.close());
   let date=1800000000000;
@@ -11,6 +32,7 @@ function setup(t){
   const m=meter(db,now);
   const reset=now()+7200000;
   function sample(plan='plus',five=.6,week=.8,used=91,epoch=reset){
+    advance(1); // Distinct responses have a strictly increasing capture time.
     return {google:{at:date,gemini:{'5h':{fraction:five,reset:epoch},weekly:{fraction:week,reset:epoch+600000}}},codex:parseCodex({rateLimits:{planType:plan,
       primary:{windowDurationMins:10080,usedPercent:8,resetsAt:epoch/1000},
       secondary:{windowDurationMins:300,usedPercent:used,resetsAt:epoch/1000}}},date)};
@@ -84,7 +106,8 @@ test('每个窗口每档只提醒一次，升级和周期重置再提醒，警�
   assert.equal(check(.042,.009,reset+3600000).length,2);
   advance(100000);
   assert.equal(m.view().google.level,'unknown');
-  assert.equal(m.view().google.action,'check');
+  assert.equal(m.view().google.action,'block');
+  assert.equal(m.view().google.paused,true);
 });
 test('升级只汇报一次，套餐字段暂缺保持上次规则，降级恢复同周期的 5h 低量提醒',t=>{
   const {m,sample}=setup(t);
@@ -124,6 +147,59 @@ test('只在主动查询和进行中的任务按需刷新，空闲不产生轮�
   assert.equal(m.due(true),true);assert.equal(m.due(false),false);
 });
 
+test('第二个聊天在一次 18 秒查询期间加入，不排第二个 18 秒的队，不复用已完成的查询',t=>{
+  const {m,advance,sample}=setup(t);
+  const first=m.request();
+  const running=m.wanted();
+  advance(1000);
+  const second=m.request();
+  advance(17000);
+  m.record(sample(),running);
+  assert.equal(m.view().done,first);
+  assert.equal(m.view().done,second);
+  assert.equal(m.due(false),false);
+  const next=m.request();
+  assert.equal(next,first+1);
+  m.record({},next);
+  assert.equal(m.view().google.checked,null);
+  assert.equal(m.due(false),false);
+  assert.equal(m.request(),next+1);
+});
+test('并发的主控查询共享未完成的请求，空回包结束等待且不解除暂停，不代领双端查额',t=>{
+  const {m,advance,sample}=setup(t);
+  m.record(sample('plus',.9,.8,99));
+  const full=m.request(),first=m.requestCodex();
+  advance(2000);
+  const second=m.requestCodex();
+  m.recordWorker({codex:null},first,true);
+  assert.equal(m.codexDone(),second);
+  assert.equal(m.codexPending(),0);
+  assert.equal(m.view().codex.paused,true);
+  assert.ok(m.view().done<full);
+  assert.ok(m.requestCodex()>second);
+});
+test('区分上游超时、无读数、过期和成功，诊断信息不保存原始报错',t=>{
+  const {m,advance,sample}=setup(t);
+  const s=sample();
+  m.record({...s,google:null,issues:{google:'timeout'}});
+  assert.equal(m.view().google.reading,'timeout');
+  assert.equal(m.view().codex.reading,'ok');
+  m.record({issues:{google:'private',codex:'timeout'}});
+  assert.equal(m.view().codex.reading,'timeout');
+  assert.equal(m.view().google.reading,'unavailable');
+  assert.ok(!JSON.stringify(m.current()).includes('private'));
+  m.recordCodex(sample().codex);
+  assert.equal(m.view().google.reading,'unavailable');
+  assert.equal(m.view().codex.reading,'ok');
+  const incomplete=sample();delete incomplete.google.gemini.weekly;
+  m.record(incomplete);
+  assert.equal(m.view().google.reading,'incomplete');
+  m.record(sample());
+  assert.equal(m.view().google.reading,'ok');
+  advance(90001);
+  assert.equal(m.view().google.reading,'expired');
+  assert.equal(m.view().codex.reading,'expired');
+});
 test('额度有数值但缺刷新字段时仍可保存，重复样本不重发预警',t=>{
   const {m,sample}=setup(t);const item=sample('promax',.08,.8,12);
   delete item.google.gemini['5h'].reset;
@@ -139,6 +215,80 @@ test('刷新时间在缺失与已知间交替时，保留仍有效的同一周�
   const counts=[known,missing,known,missing].map(s=>m.record(s).alerts.length);
   assert.deepEqual(counts,[1,0,0,0]);
   assert.equal(m.record(sample('promax',.02,.8,12)).alerts.length,1);
+});
+test('多订阅独立暂停与恢复，逐次核对边界、缺报、迟到和乱序',t=>{
+  // Each event is [sequence, host short/week, peer short/week, other week,
+  // host paused, peer paused, other paused]. Only numeric account limits.
+  const cases=[
+    ["exact_boundary_two_and_above",[1,2.1,3,2.1,3,2.1,false,false,false],[2,2,3,2.1,2,2,true,true,true],[3,2.1,3,2.1,2.1,2.1,false,false,false]],
+    ["host_pause_does_not_mark_targets",[1,0,50,40,60,70,true,false,false],[2,10,2,40,60,70,true,false,false],[3,10,15,40,60,70,false,false,false]],
+    ["independent_targets_isolation",[1,50,50,1,50,50,false,true,false],[2,50,50,20,50,2,false,false,true],[3,50,50,20,1,2,false,true,true],[4,50,50,20,10,10,false,false,false]],
+    ["sequential_window_trips_host",[1,2,30,50,50,50,true,false,false],[2,25,1,50,50,50,true,false,false],[3,25,2,50,50,50,true,false,false],[4,25,5,50,50,50,false,false,false]],
+    ["partial_recovery_both_windows_tripped",[1,40,40,1,2,40,false,true,false],[2,40,40,30,2,40,false,true,false],[3,40,40,30,null,40,false,true,false],[4,40,40,30,8,40,false,false,false]],
+    ["missing_readings_never_clear_pause",[1,1,40,40,1,0,true,true,true],[2,null,40,40,null,null,true,true,true],[10,null,60,60,null,null,true,true,true],[11,12,60,60,15,9,false,false,false]],
+    ["initial_null_readings_not_paused",[1,null,null,null,50,null,false,false,false],[2,null,2,50,50,1,true,false,true],[3,30,null,50,50,null,true,false,true],[4,30,10,50,50,10,false,false,false]],
+    ["stale_higher_reading_cannot_resume",[5,1,50,50,2,2,true,true,true],[3,90,90,90,90,90,true,true,true],[5,90,90,90,90,90,true,true,true],[4,90,90,90,90,90,true,true,true],[6,90,90,90,90,90,false,false,false]],
+    ["stale_low_reading_cannot_pause",[4,50,50,50,50,50,false,false,false],[2,0,0,0,0,0,false,false,false],[4,1,1,1,1,1,false,false,false],[5,50,50,1,50,50,false,true,false]],
+    ["stale_after_recovery_ignored",[2,1,40,40,40,1,true,false,true],[6,20,40,40,40,20,false,false,false],[3,0,0,0,0,0,false,false,false],[6,0,0,0,0,0,false,false,false],[7,20,40,40,40,2,false,false,true]],
+    ["staggered_multi_assistant_recovery",[1,1,1,2,2,1,true,true,true],[2,10,1,2,10,5,true,true,false],[3,10,8,2,10,5,false,true,false],[4,10,8,6,10,5,false,false,false]],
+    ["retrip_before_full_recovery",[1,1,2,50,50,50,true,false,false],[2,15,2,50,50,50,true,false,false],[3,1,20,50,50,50,true,false,false],[4,null,20,50,50,50,true,false,false],[5,10,20,50,50,50,false,false,false]],
+    ["duplicate_seq_mixed_updates_ignored",[3,2,40,50,50,50,true,false,false],[3,50,40,0,0,0,true,false,false],[4,50,40,50,1,50,false,true,false]],
+    ["zero_and_fractional_boundaries",[1,2.01,100,100,2.01,2.01,false,false,false],[2,1.99,100,0,2.01,2,true,true,true],[3,2,100,2.01,2.01,1.5,true,false,true],[4,2.01,100,2.01,2.01,2.01,false,false,false]]
+  ];
+  for(const [name,...events] of cases){
+    const db=new DatabaseSync(':memory:');
+    try{
+      let now=1800000000000;
+      const m=meter(db,()=>now);
+      const values=(short,week)=>Object.fromEntries([['5h',short],['weekly',week]]
+        .filter(([,v])=>v!=null).map(([w,v])=>[w,{fraction:v/100,reset:null}]));
+      for(const [seq,c5,cw,g5,gw,other,...paused] of events){
+        const at=1800000000000+seq;
+        now=Math.max(now,at);
+        m.record({codex:{at,plan:'plus',codex:values(c5,cw)},google:{at,gemini:values(g5,gw),'3p':values(null,other)}});
+        const v=m.view();
+        assert.deepEqual([v.codex.paused,v.google.paused,v.googleOther.paused],paused,name+' #'+seq);
+      }
+    }finally{db.close();}
+  }
+});
+test('仅主控采样不充值另一方，不冒领收发刷新，有效数据才解除',t=>{
+  const {m,advance,sample}=setup(t);
+  m.record(sample('plus',.5,.8,98));
+  const before=m.view(),want=m.request();
+  advance(8000);
+  m.recordCodex(null);
+  assert.equal(m.view().codex.paused,true);
+  advance(1);m.recordCodex(sample('plus',.8,.9,97).codex);
+  const after=m.view();
+  assert.equal(after.codex.paused,false);
+  assert.equal(after.google.checked,before.google.checked);
+  assert.equal(after.google.windows['5h'].pct,50);
+  assert.equal(after.checked,before.checked);
+  assert.ok(after.done<want);
+});
+test('暂停跨重启、配置变更、时间预告和额度接口故障保留，需本窗口新读数解除',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  let time=1800000000000;
+  const now=()=>time;
+  let m=meter(db,now);
+  const snapshot=(fraction,reset=time+3000)=>({codex:{at:time,plan:'pro',codex:{weekly:{fraction,reset}}}});
+  const items=m.record(snapshot(.02));
+  assert.equal(items.alerts[0].paused,true);
+  assert.equal(m.view().pausePct,2);
+  time+=91000;
+  m=meter(db,now);m.configure({codexWeekly:false,criticalAction:'ask'});
+  for(const data of [{},snapshot(.9,time-1),snapshot(null),snapshot(2)]){
+    m.record(data);time++;
+    const c=m.view().codex;
+    assert.equal(c.paused,true);assert.equal(c.action,'block');
+    assert.equal(c.pausedWindows.weekly.pct,2);
+  }
+  m.record(snapshot(.02001));
+  assert.equal(m.view().codex.paused,false);
+  assert.equal(m.view().codex.action,'inform');
+  time++;
+  assert.equal(m.record(snapshot(.02)).alerts[0].paused,true);
 });
 test('4.2 新装默认不限轮、十分钟、自主关闭，旧版数字上限和其它设置不会被覆盖',t=>{
   const db=new DatabaseSync(':memory:');t.after(()=>db.close());

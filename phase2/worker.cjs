@@ -32,8 +32,7 @@ function alert(t,changes){
     try{t.alert?.(changes);}catch{} // No repeat dispatch after a notification failure.
   }
 }
-async function refresh(s,t,tasks,dispatching,sources){
-  const id=s.meter.wanted();
+async function refresh(s,t,tasks,dispatching,sources,hostToken){
   const wantNews=s.meter.xDue()&&typeof t.xNews==='function'&&!newsPending.has(s);
   const feed=wantNews?Promise.resolve().then(()=>t.xNews()).catch(()=>null):null;
   const sample=await Promise.resolve().then(()=>t.quota(sources)).catch(()=>null)||{};
@@ -45,7 +44,7 @@ async function refresh(s,t,tasks,dispatching,sources){
   }
   const data=feed&&!dispatching?{...sample,xFeed:(await feed)??null}:sample;
   s.pulse();
-  alert(t,s.meter.record(data,id));
+  alert(t,s.meter.recordWorker(data,hostToken));
   return sample;
 }
 async function dispatchCli(s,t,j,allowed=()=>true){
@@ -173,9 +172,10 @@ async function tick(s,t,settle=0,inFlight=null){
   const check=s.nextCheck();
   if(check)tasks.push(inspect(s,t,check));
   // One account sample covers overlapping requests. No quota call in idle ticks.
+  const hostToken=s.meter.codexPending();
   if(candidates.length||ready.length||s.meter.due(waiting.length>0)){
     const sources=[...new Set([...candidates,...ready.filter(j=>s.canNotify(j.id))].map(j=>j.source))];
-    const sample=await refresh(s,t,tasks,candidates.length>0||ready.length>0||waiting.length>0,sources);
+    const sample=await refresh(s,t,tasks,candidates.length>0||ready.length>0||waiting.length>0,sources,hostToken);
     // Only the transaction that finished this receipt may notify its source.
     const finished=ready.filter(j=>s.saveAfter(j.id,sample));
     for(const candidate of candidates){
@@ -187,6 +187,10 @@ async function tick(s,t,settle=0,inFlight=null){
       if(origin?.id===j.source&&origin.restricted)s.suppress(j.id,policy.code);
       else tasks.push(notify(s,t,j));
     }
+  }else if(hostToken){
+    const sample=await Promise.resolve().then(()=>t.account()).catch(()=>null);
+    s.pulse();
+    alert(t,s.meter.recordWorker({codex:sample?.codex??null,issues:{codex:sample?.issue}},hostToken,true));
   }
   if(!inFlight)return Promise.all(tasks);
   // A slow external command must not block another thread's next receipt.
@@ -200,6 +204,7 @@ async function main(){
   const config=require('./pair.json');
   const t=createTransport(config);
   t.quota=require('./readers.cjs').readers(config);
+  t.account=()=>require('./readers.cjs').readCodex(config);
   t.cli=require('./ag-cli.cjs').transport(config);
   t.alert=require('./alert.cjs').desktop;
   t.xNews=require('./x-news.cjs').request;

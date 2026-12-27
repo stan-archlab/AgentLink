@@ -5,9 +5,12 @@ function inbox(root,entry,create=false,brain=null){
   if(entry.channel==='scratch'){
     // Only the expressly selected chat's own working directory and this one
     // job file. Never enumerate chats, scan for replies, or create folders here.
-    if(!brain||!path.isAbsolute(brain)||!fs.lstatSync(brain).isDirectory())throw Error('invalid-inbox');
+    if(!brain||!path.isAbsolute(brain))throw Error('invalid-inbox');
+    const pending=create&&entry.action==='new'&&!entry.target;
+    const base=fs.lstatSync(brain,{throwIfNoEntry:!pending});
+    if(base&&!base.isDirectory())throw Error('invalid-inbox');
     const name='agentlink-'+entry.id+'.txt';
-    if(create&&entry.action==='new'&&!entry.target)return path.join(brain,'<当前会话ID>','scratch',name);
+    if(pending)return path.join(brain,'<当前会话ID>','scratch',name);
     if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(entry.target))throw Error('invalid-target');
     const chat=path.join(brain,entry.target),dir=path.join(chat,'scratch');
     if(!fs.lstatSync(chat).isDirectory())throw Error('invalid-inbox');

@@ -29,6 +29,10 @@ function runtimeRequest(d){
   return d;
 }
 function installed(){
+  if(process.platform==='darwin'){
+    const app=require('./mac.cjs').harness();
+    check(app,'harness-not-installed');return app;
+  }
   const base=path.join(os.homedir(),'AppData','Local','Programs','DeepSeek Harness');
   const exe=path.join(base,'DeepSeek Harness.exe');
   const cli=path.join(base,'resources','app.asar','dsh','node_modules','@deepseek-ai','dsh-desktop-host','lib','cli.js');
@@ -39,6 +43,7 @@ function installed(){
 }
 function desktopOnline(){
   const {exe}=installed();
+  if(process.platform==='darwin')return require('./mac.cjs').desktopOnline(exe);
   const shell=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
   return new Promise(resolve=>execFile(shell,['-NoLogo','-NoProfile','-NonInteractive','-Command',
     "if(Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $env:AGENTLINK_DSH_APP -and $_.MainWindowHandle.ToInt64() -ne 0}){Write-Output 'online'}"],
@@ -60,7 +65,7 @@ async function invoke(input,cwd){
   runtimeRequest(input);
   const {exe,cli}=installed();
   const keep=/^(SystemRoot|WINDIR|TEMP|TMP|Path|PATHEXT|ComSpec|USERPROFILE|USERNAME|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|SystemDrive|OS|PROCESSOR_ARCHITECTURE|HTTPS?_PROXY|NO_PROXY|ALL_PROXY)$/i;
-  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>keep.test(k)));
+  const env=process.platform==='darwin'?require('./mac.cjs').cleanEnv():Object.fromEntries(Object.entries(process.env).filter(([k])=>keep.test(k)));
   env.ELECTRON_RUN_AS_NODE='1';
   let dir,file,started=false;
   try{

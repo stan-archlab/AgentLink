@@ -22,7 +22,7 @@ function room(t,wallClock=false){
     return {google:{at:time,gemini:{'5h':bucket(five,3600000),weekly:bucket(week,604800000)}},
       codex:missing?null:{at:time,plan,codex:{'5h':bucket(c5,3600000),weekly:bucket(cw,604800000)}}};
   };
-  const set=values=>{levels=values;w.meter.record(sample());};set({});
+  const set=values=>{advance(1);levels=values;w.meter.record(sample());};set({});
   const api={quota:async()=>sample(),sendAg:async(msg,target)=>{sent.push({msg,target});}};
   const step=()=>tick(w,api);
   async function reply(j,text='仅存在于原始正文的标志'){
@@ -43,14 +43,16 @@ test('分工预览按复杂度和两端启用窗口调整，上限由用户控�
   set({week:.1});assert.equal(plan().rounds,1);assert.equal(plan().gate,'allow');
   assert.deepEqual(plan().google.limits,['weekly']);
   set({week:.05});assert.equal(plan().gate,'ask');assert.equal(plan().rounds,1);
-  set({week:.01});assert.equal(plan().gate,'codex');assert.equal(plan().rounds,0);
+  set({week:.01});assert.equal(plan().gate,'block');assert.equal(plan().rounds,0);
   set({week:0});assert.equal(plan().gate,'block');assert.equal(plan().rounds,0);
-  set({week:null});assert.equal(plan().gate,'check');assert.equal(plan().rounds,1);
+  set({week:null});assert.equal(plan().gate,'block');assert.equal(plan().rounds,0);
+  set({});set({week:null});assert.equal(plan().gate,'check');assert.equal(plan().rounds,1);
   set({cw:.05});assert.equal(plan().role,'peer-draft');assert.equal(plan().rounds,1);
   set({plan:'plus',c5:.03});assert.equal(plan().role,'peer-draft');
   set({plan:'pro',c5:.03});assert.equal(plan().role,'codex-lead');assert.equal(plan().rounds,2);
   set({missing:true});assert.equal(plan().rounds,1);assert.equal(plan().codex.level,'unknown');
-  set({cw:.02,week:.07});assert.equal(plan().role,'joint-brief');assert.equal(plan().rounds,1);
+  set({cw:.02,week:.07});assert.equal(plan().role,'paused');assert.equal(plan().rounds,0);
+  set({cw:.021,week:.07});assert.equal(plan().role,'joint-brief');assert.equal(plan().rounds,1);
   s.meter.configure({codex5h:false,codexWeekly:false});set({missing:true});
   assert.equal(plan().rounds,2);
   assert.throws(()=>plan('very-heavy'),/invalid-depth/);
@@ -271,7 +273,7 @@ test('取消优先显示取消，结束后耗时不再增长。保留主动结�
   const canceled=s.discussion(C);assert.equal(canceled.reason,'cancelled');advance();
   assert.equal(s.discussion(C).elapsedMs,canceled.elapsedMs);
   assert.match(require('./discussion.cjs').markdown(canceled),/已取消/);
-  set({week:0});s.consult(C,key,start);await step();const frozen=s.discussion(C);advance();
+  set({});s.consult(C,key,start);set({week:0});await step();const frozen=s.discussion(C);advance();
   assert.equal(s.discussion(C).elapsedMs,frozen.elapsedMs);
   set({});const j2=s.consult(C,key,start);await step();await reply(j2);
   const end=s.review(C,j2.id,{...conflict,outcome:'stop'});
@@ -379,6 +381,57 @@ test('持续模式仍服从显式轮数、额度和一次性放行，手动追�
   assert.equal(s.read(C,n.id).status,'sent');assert.equal(sent.length,4);
 });
 const shared={...start,reason:'review',sanitized:true};
+test('预检在第 85 秒仍有效，第 95 秒发单前只刷新一次，未创建旧任务且并发只能提交一份',async t=>{
+  const {s,w,key,step,advance,sent,reply}=room(t);
+  s.meter.configure({autoDelegate:true});advance(85000);
+  assert.equal(s.decide(C,'review').action,'review');
+  assert.equal(s.meter.wanted(),0);
+  advance(10000);
+  const a=s.prepareRefresh(C,key),b=s.prepareRefresh(C,key);
+  assert.equal(a.token,1);assert.equal(b.token,a.token);
+  assert.equal(s.status(C).jobs.length,0);assert.equal(sent.length,0);
+  await step();
+  assert.equal(s.meter.view().done,1);
+  const j=s.autoConsult(C,key,shared,a);assert.equal(j.status,'pending');
+  await step();await reply(j);
+  assert.throws(()=>s.autoConsult(C,key,shared,b),/busy|dispatch-changed/);
+  assert.equal(s.status(C).jobs.length,1);assert.equal(sent.length,1);
+  assert.equal(w.meter.wanted(),1);
+});
+test('临期自动刷新失败、旧回包、真实低额、跨越暂停、关闭开关均不入队，普通预检不触发刷新',t=>{
+  for(const mode of ['failed','cached','low','off','expired','pause','cross','unavailable']){
+    const {s,w,key,advance,sample,set}=room(t);s.meter.configure({autoDelegate:true});
+    assert.equal(s.prepareRefresh(C,key),null);
+    const cache=sample();advance(85000);
+    const r=s.prepareRefresh(C,key);
+    assert.equal(r.token,1);
+    if(mode==='off'){s.meter.configure({autoDelegate:false});s.meter.configure({autoDelegate:true});}
+    if(mode==='expired')advance(31000);
+    if(mode==='cross'){set({cw:.02});set({});}
+    if(mode==='pause')set({week:.02});
+    if(mode==='low')set({five:.08});
+    advance(1);
+    if(mode!=='unavailable')w.meter.record(mode==='failed'?{}:mode==='cached'?cache:sample(),r.token);
+    const why={low:/auto-quota/,off:/auto-revoked/,cross:/codex-paused/,pause:/antigravity-paused/};
+    assert.throws(()=>s.autoConsult(C,key,shared,r),why[mode]||/refresh-quota/);
+    assert.equal(s.status(C).jobs.length,0);assert.equal(w.meter.wanted(),1);
+  }
+});
+test('额度过期与真实低额区分，离线、未授权、暂停与未配对不要求自动刷新',t=>{
+  const {s,b,cfg,advance,set,key}=room(t);
+  advance(95000);
+  assert.equal(s.prepareRefresh(C,key),null);
+  s.meter.configure({autoDelegate:true});
+  assert.throws(()=>s.autoConsult(C,key,shared),/refresh-quota/);
+  assert.equal(b.prepareRefresh(D,b.status(D).threadKey),null);
+  set({week:.04});advance(81000);assert.equal(s.prepareRefresh(C,key),null);
+  set({week:.02});advance(95000);assert.equal(s.prepareRefresh(C,key),null);
+  set({});advance(95000);
+  const db=new (require('node:sqlite').DatabaseSync)(path.join(cfg.root,'agentlink.sqlite'));
+  try{db.exec('DELETE FROM pulse');}finally{db.close();}
+  assert.equal(s.prepareRefresh(C,key),null);
+  assert.equal(s.meter.wanted(),0);
+});
 test('自主分工开关默认关，必须已配对且有明确收益，预判不派发，关闭仍可手动联系',async t=>{
   const {s,key,sent,step,reply,b}=room(t);
   assert.equal(s.decide(C,'review').reason,'auto-disabled');
@@ -428,8 +481,8 @@ test('自主派发入队后关掉再开启也不复活，已送达可以核验�
 test('自主协作额度取各窗口，预警、读不到或排队后降低均阻止外发，不进入人工放行队列',async t=>{
   const {s,key,set,sent,step,advance}=room(t);s.meter.configure({autoDelegate:true});
   for(const levels of [{week:.1},{five:.09},{week:.01},{five:0},{five:null},{missing:true},{cw:0}]){
-    set(levels);assert.equal(s.decide(C,'review').action,'local');
-    assert.throws(()=>s.autoConsult(C,key,shared),/auto-quota/);
+    set({});set(levels);assert.equal(s.decide(C,'review').action,levels.cw===0?'pause':'local');
+    assert.throws(()=>s.autoConsult(C,key,shared),levels.cw===0?/codex-paused/:levels.week===.01||levels.five===0?/antigravity-paused/:levels.missing||levels.five===null?/refresh-quota/:/auto-quota/);
   }
   set({cw:.05});assert.equal(s.decide(C,'review').action,'review');
   set({});advance(90001);assert.equal(s.decide(C,'review').reason,'refresh-quota');

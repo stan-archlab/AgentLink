@@ -6,10 +6,12 @@ const {randomBytes,createHash}=require('node:crypto');
 const {pathToFileURL}=require('node:url');
 const {check,realPath}=require('./routing.cjs');
 const {state}=require('./harness-host.cjs');
+const mac=process.platform==='darwin'?require('./mac.cjs'):null;
+const same=(a,b)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
 const stat=f=>fs.lstatSync(f,{throwIfNoEntry:false});
 function ordinary(f,dir=false){
   const s=stat(f);
-  check((dir?s?.isDirectory():s?.isFile()&&s.nlink===1)&&realPath(f).toLowerCase()===f.toLowerCase(),'unsafe-profile');
+  check((dir?s?.isDirectory():s?.isFile()&&s.nlink===1)&&same(realPath(f),f),'unsafe-profile');
 }
 function patch(body,plugin,action){
   const first='# AgentLink desktop begin v1 ',last='# AgentLink desktop end v1';
@@ -55,12 +57,12 @@ function patch(body,plugin,action){
 function manage(home,action){
   check(['--check','--enable','--disable'].includes(action),'usage');
   if(action!=='--disable')require('./routing.cjs').policy.host();
-  const root=path.join(home,'Documents','Codex','AgentLink'),folder=path.join(root,'ds-desktop');
-  const scripts=path.join(home,'.codex','skills','agentlink','scripts');
+  const root=mac?mac.locations(home).root:path.join(home,'Documents','Codex','AgentLink'),folder=path.join(root,'ds-desktop');
+  const scripts=mac?path.dirname(mac.locations(home).client):path.join(home,'.codex','skills','agentlink','scripts');
   const profile=path.join(home,'.dsh','profiles','desktop'),file=path.join(profile,'cordis.patch.yml');
   ordinary(profile,true);ordinary(root,true);
   const parts=action==='--disable'?[]:['harness-host.cjs','harness-desktop.mjs','harness.cjs','harness-runtime.mjs',
-    'routing.cjs','discussion.cjs','use-policy.cjs'];
+    'routing.cjs','discussion.cjs','use-policy.cjs',...(mac?['mac.cjs']:[])];
   const payload=parts.map(name=>[name,fs.readFileSync(path.join(__dirname,name))]);
   const hash=createHash('sha256');
   for(const [name,data] of payload){
@@ -148,9 +150,9 @@ if(require.main===module){
       console.error(policy.notice);
       policy.host();
     }
-    check(process.platform==='win32'&&process.argv.length===3,'usage');
+    check((mac||process.platform==='win32')&&process.argv.length===3,'usage');
     const home=os.homedir();
-    check(!process.env.DSH_HOME||path.resolve(process.env.DSH_HOME).toLowerCase()===path.join(home,'.dsh').toLowerCase(),'custom-harness-home');
+    check(!process.env.DSH_HOME||same(path.resolve(process.env.DSH_HOME),path.join(home,'.dsh')),'custom-harness-home');
     console.log(JSON.stringify(manage(home,process.argv[2])));
   }catch(e){
     console.error(JSON.stringify({error:/^[\w-]{1,55}$/.test(e.code||'')?e.code:'setup-failed'}));process.exitCode=1;

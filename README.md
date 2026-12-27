@@ -1,4 +1,6 @@
-# AgentLink 4.3.1
+# AgentLink 4.4.0
+
+**简体中文** · [English](README.en.md)
 
 > [!WARNING]
 > **下载前请读 [使用限制与风险](DOWNLOAD-NOTICE.md) 和 [许可全文](LICENSE)。仅限个人非商业使用，禁止一切与 Anthropic 相关的使用。**  
@@ -7,7 +9,7 @@
 
 在 Codex 里点名反重力（Google Antigravity）或 DeepSeek Harness，让它们在自己的会话里参与协作。开启候选交付后，反重力还可以独立编写代码、补丁、测试和文档。Codex 负责分工、验收和整合。每个项目按真实目录匹配，每条来源聊天独立配对。
 
-**Windows 本地试用版。** 商业、组织使用和再分发需另行取得书面授权。一般商用授权不解除 Anthropic 禁令。软件包只含通用源码、说明和离线示例。每个人使用自己的账号和额度。
+**Windows 本地试用版，新增 [macOS 预览版](#macos)。** 商业、组织使用和再分发需另行取得书面授权。一般商用授权不解除 Anthropic 禁令。软件包只含通用源码、说明和离线示例。每个人使用自己的账号和额度。
 
 | 功能 | 反重力 | DeepSeek Harness |
 | --- | --- | --- |
@@ -24,9 +26,9 @@
 
 ### 开始前确认实际模型
 
-4.3.1 增加了对 Claude 系列模型别名、第三方上游服务和回退模型的检查。其他模型可按原有接入条件使用。聊天正文里提到 Claude、电脑上另装了相关应用或模型列表里出现该选项，都不会单独触发拦截。当前进程继承的宿主和路由环境变量可能触发判断，请核实自己的活动配置。
+4.4.0 延续对 Claude 系列模型别名、第三方上游服务和回退模型的检查，并识别 macOS 上明确的相关应用路径。其他模型可按原有接入条件使用。聊天正文里提到 Claude、电脑上另装了相关应用或模型列表里出现该选项，都不会单独触发拦截。当前进程继承的宿主和路由环境变量可能触发判断，请核实自己的活动配置。
 
-从 Releases 下载发行附件后，在下载目录运行 `Get-FileHash -LiteralPath .\AgentLink-4.3.1.zip -Algorithm SHA256`，核对结果与下载页的摘要是否一致。GitHub 自动生成的源码归档有不同的摘要。
+下载 Releases 的同名 ZIP 和 `.sha256` 到同一目录。Windows 用 `Get-FileHash -LiteralPath .\AgentLink-4.4.0.zip -Algorithm SHA256` 核对下载页摘要。macOS 用 `shasum -a 256 -c AgentLink-4.4.0.zip.sha256`，确认 ZIP 显示 `OK`。GitHub 自动生成的源码归档摘要不同。
 
 请使用同一版本的完整文件。安装器和已装组件加载 `use-policy.cjs` 时会核对文件内容。文件缺失、被替换或版本不匹配会返回 `policy-integrity`。请暂停操作，保留项目、配对和配置，核对发行包。下载新版不会自动更新已装的客户端、收发组件或插件。`status.version` 只表示当前客户端版本。安装器只面向全新安装，请勿混装或覆盖旧目录。
 
@@ -39,6 +41,55 @@ AgentLink 在本地检查明确的宿主与路由标识，例如 Claude Code 的
 反重力新会话、自动选模和部分转接可能不预先提供真实模型。未知路由仍可继续，使用者须自行确认实际用途合规。若交题后才发现受限标识，拒收结果也无法撤回已经发出的内容或额度。出现 `anthropic-restricted` 请先停止派发，核对当前宿主和服务方，不要重发。误判时保留原配对和文件，确认符合许可后可继续使用。即使命中限制，你仍可取消任务、关闭自动分工、候选交付和静默唤醒，或停用桌面插件。
 
 ## 安装
+
+<a id="macos"></a>
+### macOS 预览版
+
+**没有在真实 Mac 上联调。** 已在 Windows 跑过隔离的 macOS 分支测试，核对过 Mac 安装包中的文件布局和两款 Google CLI 的摘要。真实 macOS 的系统权限、终端单测、通知、账号读数、会话收发和桌面显示仍需实机验证。Windows 和 Mac 使用同一个发行包。表格列出设计能力，实际可用性以预检与本机往返为准。
+
+1. 使用当前用户安装的 Node.js 24 和已登录的 [Codex](https://openai.com/codex/)。只在本机长期保留的普通文件夹内解压和运行，避免软链接。无需管理员权限。不关闭 Gatekeeper，不授予全盘访问权限。
+2. 要联系反重力，先安装并登录 [Antigravity](https://antigravity.google/download/) 和[官方 CLI](https://antigravity.google/docs/cli/reference/)。本版验证 `agy 1.6.4` 的 Apple 芯片和 Intel 文件。先查发行目录的 `work/agentlink-tools/agy`，没有时查 `~/.local/bin/agy`。只有 `tools.googleCli=verified` 才能读取 Google 额度或使用 CLI 项目。其余版本、摘要不符或不可执行时停止，不绕过校验。软件包不含第三方二进制。
+3. 只接 DeepSeek 时，下面的预检和安装都去掉 `--with-antigravity`。先按 [DeepSeek 官网](https://www.deepseek.com/en/download/) 核对桌面版的系统要求。本次只检查了 Apple 芯片版 Harness 的资源布局。没有验证 Intel 上的 Harness。
+
+在终端进入解压后能看到 `phase2` 的目录。先做离线自检和预检，两者都不会联系模型或改动现有配对。
+
+~~~sh
+node --version
+node --no-warnings --test phase2/macos.test.cjs
+node --no-warnings phase2/setup.cjs --check --with-antigravity
+~~~
+
+实机自检应无失败、无跳过。它只在临时目录使用虚构配对、单次管道和受限 Node 测试。预检识别 `/Applications` 与 `~/Applications` 下的 ChatGPT.app 和 Codex.app。无法识别或要指定其他安装时，在预检、安装两条命令的 `--with-antigravity` 前加 `--codex` 和带引号的可信 codex 可执行文件绝对路径。可用 `tools.antigravityApp` 与 `tools.harness` 确认是否找到桌面文件。发现文件不等于已登录。
+
+阅读页首须知并接受使用条件后才执行安装。只适用于全新安装。若提示已有安装、技能冲突或组件重名，保留现有数据并停止。
+
+~~~sh
+node --no-warnings phase2/setup.cjs --install --acknowledge-notice --with-antigravity
+~~~
+
+- [Codex 技能](https://learn.chatgpt.com/docs/build-skills) 安装到 `~/.agents/skills/agentlink`，状态写到 `~/Library/Application Support/AgentLink`。若原聊天未加载，在新聊天里用 `$agentlink` 确认。
+- 选择反重力后，安装器把[本地收发组件](https://antigravity.google/docs/sidecars/)放到 `~/.gemini/config/sidecars/agentlink`。首次在反重力「自动化」中审核并启用「AgentLink · 反重力收发」。不要为此放宽沙箱权限。重装或移动 Node、移动发行目录会影响已记录的绝对路径。
+- 在要使用的 Codex 项目聊天中执行下列检查。普通终端没有聊天身份，不要手填会话编号。查额只读已登录账号，不派任务。仅接 DeepSeek 时用 `ds-status` 替代 `quota`，不用等待反重力在线。
+
+~~~sh
+client="$HOME/.agents/skills/agentlink/scripts/client.cjs"
+node --no-warnings "$client" status
+node --no-warnings "$client" codex-quota
+node --no-warnings "$client" quota
+~~~
+
+后文 Windows 客户端示例中的 `& $node --no-warnings $client` 在此换成 `node --no-warnings "$client"`。自主管理开关使用相同的 `auto status`、`auto on`、`auto off`。自动委派和静默唤醒均默认关闭。
+
+#### Mac 上第一次验证收发
+
+自愿登录并只选择一个目标。在 Codex 中授权本次配对，保持目标桌面窗口打开。使用桌面会话验证显示，CLI 会话可能不在桌面列表。要验证已开启的 Harness 窗口，先按下文启用可移除的桌面插件。
+
+1. 让 Codex 发一句「只回复口令青松甲」。确认任务号、目标会话和实际回信一致。
+2. 成功后再让 Codex 在同一会话追问「上一轮的口令是什么」。追问不带原口令，核对回答和两次会话编号。
+3. 分开记录两轮结果。先看是否收到正确回信，再看已打开的窗口能否免刷新显示，最后再重新进入该会话看记录是否保留。
+4. 遇到异常就停下，不重新发送，不额外授权。反馈只写系统与应用版本、所选目标、各项通过与否和停止步骤。不要贴账号、设备标识、会话编号、路径、完整日志或聊天记录。
+
+### Windows
 
 准备 Windows、PowerShell、Node.js 24 和已登录的 Codex。按需安装并登录对应的第三方应用。把这个目录放在可长期保留的本地路径。在目录里打开 PowerShell。安装脚本不会替你登录、购买额度、注册服务或新建会话。
 
@@ -69,6 +120,8 @@ Codex 技能位于 `~/.codex/skills/agentlink`，状态位于 `~/Documents/Codex
 
 先打开 Harness 一次以初始化默认桌面配置。使用 [Harness 的插件机制](https://deepseek-harness.github.io/deepseek-harness/develop/basic/) 时，下面的启用操作会备份桌面配置、加入一个带边界标记的本地插件。请先检查文件，明确同意后再启用。插件在桌面进程内运行，使用本机单次管道和当前会话权限，不对外开放网络端口。
 
+macOS 在解压目录执行 `node --no-warnings phase2/desktop-setup.cjs --check`。确认后把末尾参数换成 `--enable`，完成后再用 `--check` 核实。停用时换成 `--disable`。若 Harness 版本不兼容、权限不足或无法加载插件，请停下，保留原设置和配对。Windows 依次使用以下命令。
+
 ~~~powershell
 & $node --no-warnings .\phase2\desktop-setup.cjs --check
 & $node --no-warnings .\phase2\desktop-setup.cjs --enable
@@ -76,8 +129,8 @@ Codex 技能位于 `~/.codex/skills/agentlink`，状态位于 `~/Documents/Codex
 ~~~
 
 - `configured=true` 说明配置已写入，`desktopPlugin=ready` 说明已找到宿主。插件加载可能需要几秒。配置若采用非默认的 DSH_HOME、存在不支持的格式或冲突，请停止并保留已有设置。某些客户端版本可能需要手动重新加载。
-- 关闭时只运行 `& $node --no-warnings .\phase2\desktop-setup.cjs --disable`。此操作只移除 AgentLink 自己的配置段和启用标记。备份与配对记录保留。切换插件版本前先停用旧版并等桌面完成卸载，再启用新版。备份留在原桌面配置目录，按敏感资料保管。
-- 未接插件时，独立 SDK 能把会话保存到工作区，已经打开的桌面列表可能暂时不刷新。插件已启用但不可用时，不自动转发到另一个进程。显示 `probe-required` 时，当前环境不能查询宿主进程，请在正常 Windows 用户权限下核实同一安装。已发送的任务不得重复提交。
+- Windows 关闭时只运行 `& $node --no-warnings .\phase2\desktop-setup.cjs --disable`。此操作只移除 AgentLink 自己的配置段和启用标记。备份与配对记录保留。切换插件版本前先停用旧版并等桌面完成卸载，再启用新版。备份留在原桌面配置目录，按敏感资料保管。
+- 未接插件时，独立 SDK 能把会话保存到工作区，已经打开的桌面列表可能暂时不刷新。插件已启用但不可用时，不自动转发到另一个进程。显示 `probe-required` 时，当前环境不能查询宿主进程，请在当前用户的正常权限下核实同一安装。已发送的任务不得重复提交。
 
 ## 先用一句话试试
 
@@ -107,7 +160,7 @@ $client = Join-Path $HOME '.codex\skills\agentlink\scripts\client.cjs'
 
 ## 在 Codex 里联系反重力
 
-1. 本机实现使用 Windows、PowerShell、Node.js 24、已登录的 Codex 和 Antigravity。Codex 端使用 AgentLink 技能及本地客户端，反重力端需要匹配版本的收发组件。原目录测试还需要经过核验的官方 CLI。
+1. 需要 Node.js 24、已登录的 Codex 和 Antigravity。Windows 使用 PowerShell，macOS 使用系统 shell 和安装时的 Node。Codex 端使用 AgentLink 技能及本地客户端，反重力端需要匹配版本的收发组件。原目录测试还需要经过核验的官方 CLI。
 2. 在反重力的“自动化”中由本人审核并首次启用“AgentLink · 反重力收发”。只安装 Codex 技能无法完成双向通信。根据所选渠道，首次写入专属回信或启动测试时可能需要本次授权。
 3. 在所需项目的 Codex 聊天中明确提出联系反重力。新建项目、新开对话、指定旧对话或迁移配对需要本人同意。核验成功以后，每条 Codex 聊天对应一条专属反重力会话。同一项目可以有多条独立配对。可选择现有 AgentLink 项目或建立对应项目。
 4. 说“列出聊天对应关系”。按来源项目、线程、目标和任务编号匹配，中文标题方便查找。CLI 会话在桌面侧栏是否可见，取决于客户端。旧共享聊天只作历史，不能据标题或最近活跃时间猜测目标。
@@ -135,7 +188,7 @@ $client = Join-Path $HOME '.codex\skills\agentlink\scripts\client.cjs'
 
 ## 哪些任务能交给反重力
 
-**自主协作默认关闭。** 开启后，Codex 可以在已经配对的聊天中按需委派，不再逐次询问，可能消耗 Google 额度。设置作用于当前 Windows 用户的全部已配对项目，也包括以后经你确认配对的聊天。
+**自主协作默认关闭。** 开启后，Codex 可以在已经配对的聊天中按需委派，不再逐次询问，可能消耗 Google 额度。设置作用于当前系统用户的全部已配对项目，也包括以后经你确认配对的聊天。
 
 是否需要合作由正在处理请求的 Codex 判断。已加载的技能按任务价值筛选，本机客户端在入队和发送前检查权限与额度。简单修改通常直接在本地完成。开关不会扫描你的聊天历史或在后台自行找活，也不保证每次自然语言请求都会触发技能。需要明确指定时可以说“让反重力复核”，或用 `$agentlink` 点名。
 
@@ -170,7 +223,14 @@ $client = Join-Path $HOME '.codex\skills\agentlink\scripts\client.cjs'
 
 各客户端使用各自登录账户的服务，额度互不通用。百分比无法精确换算成剩余任务数。
 
-- 反重力按所选模型组核对 5 小时和周窗口，取更紧的一项。默认任一窗口到 10% 就提示并停止自主派发，手动联系在 5% 时先问、1% 时默认交回 Codex，0% 时拦截。若 5 小时剩 60%、本周剩 1%，按周额度处理。可分别设置提醒、低量和临界阈值。
+**订阅额度保护。** 实际返回的 5 小时或周额度只要有一项剩余 ≤2%，就暂停对应订阅。即使关闭了该窗口的常规提醒，2% 也不能靠单次确认或更低的自定义阈值放行。余额、赠金和按量计费的助手不套用这条规则。
+
+- Codex 触线时，AgentLink 停止发起新协作、代派和自动接话。技能指示主持方保存进度后暂停。仅反重力所选模型组触线时，暂停该组，Codex 额度允许时仍可在本地工作。AgentLink 不能中断已发出的请求，也不能管控在其他客户端独立运行的任务。
+- 查看、取消和取件仍可用。下次继续前用 `quota` 刷新，只有 Codex 时可用 `codex-quota`。曾触线的每个窗口都要有更新且高于 2% 的有效读数。读数缺失、到达预计刷新时间和外部公告都不能解除暂停。恢复后只评估新工作，不重放被拦下的任务。
+- 自主派发使用 90 秒有效读数。在入队前即将到期（剩余不超过 15 秒）或已过期时，按需刷新一次，最多等 30 秒。重新检查开关、配对和额度后才建任务。`refresh-quota` 表示读数不可用，`auto-quota` 表示真实额度限制，`dispatch-changed` 表示等待期间任务或配对发生变化。遇阻不要重发。
+- 多个聊天同时查额度时，符合条件的请求共享进行中的查询。只共享账户读数，任务、回信和授权仍各自独立。`refreshState` 区分组件已回应、等待超时和离线。组件回应后还要看每一端的 `reading`。只有 `timeout` 表示确认超时，`expired` 是过期，`incomplete` 是窗口不全，`unavailable` 是没有可用结果。不要用缓存冒充新读数。
+
+- 反重力按所选模型组核对 5 小时和周窗口，取更紧的一项。默认任一窗口到 10% 就提示并停止自主派发，手动联系在剩余超过 2% 且不超过 5% 时先问，2% 及以下暂停。若 5 小时剩 60%、本周剩 1%，按周额度处理。可分别设置提醒、低量和临界阈值。
 - Codex 默认按检测到的套餐切换预警。Plus 看 5 小时和周额度，Pro 系列默认只看周额度。可手动覆盖。检测到升级或降档后按新套餐调整。启用窗口缺失、过期或 Codex 进入临界时不自主派发。Codex 余量紧张但尚未临界且 Google 正常时，讨论最多一轮。
 - 主动查询、派发前、回信后和有任务等待时按需检查。空闲时不轮询账户。X 公告监测 `xMonitor` 默认关闭，开启后会访问公开索引。预告不能代替实际余额或解除限额。
 - 发送咨询时，Google 会收到经过选择的内容及完成本次收发所需的任务信息。执行测试还会涉及选定文件、测试入口、临时运行参数和结果。不要把不宜共享的名称或内容放进任务。配对关系、设置、任务、回信、讨论摘要和额度采样会保留在本机。桌面回信或运行测试可能向客户端提供所需的本地路径。DeepSeek 的工作区名称、路径、原生会话和收发内容由 Harness 管理，AgentLink 另存配对、状态和回信校验值。桌面原生会话还会受其自身上下文和配置影响。各端服务可能保留原生会话记录。关掉开关不会删除这些记录。
@@ -202,10 +262,10 @@ $client = Join-Path $HOME '.codex\skills\agentlink\scripts\client.cjs'
 
 ## 本地验证与隐私
 
-在安装包根目录用 Node.js 24 运行随附离线测试。部分测试会在临时目录调用本机 PowerShell，验证只读 Node 运行器。它们不会向模型提问、注册真实的收发组件或更改你的账户。
+macOS 请用上文的 `node --no-warnings --test phase2/macos.test.cjs`，也可附加 `phase2/quota.test.cjs` 和 `phase2/monitor.test.cjs`。以下全量命令仅用于 Windows，在安装包根目录用 Node.js 24 运行。部分测试会在临时目录调用本机 PowerShell，验证只读 Node 运行器。Mac 专属原生测试在 Windows 上会跳过。它们不会向模型提问、注册真实的收发组件或更改你的账户。
 
 ~~~powershell
-& $node --no-warnings --test --test-isolation=none ./phase2/*.test.cjs
+& $node --no-warnings --test --test-concurrency=5 "./phase2/*.test.cjs"
 ~~~
 
 真实联调时，用两个虚构项目各发不同问题，再到同一个会话追问，不重复给出上次的答案。分别核对原会话、回信、用量和桌面侧栏。问题反馈请只提供版本、脱敏后的错误码和最短复现步骤。请勿粘贴注册文件、账号、数据库、命令输出全文、真实聊天、用户目录、令牌或应用配置备份。
