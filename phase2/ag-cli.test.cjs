@@ -33,6 +33,16 @@ test('CLI 初始化声明受限模型时不交题，交题后才显露的受限�
     if(atInit)assert.equal(f.sent(),'');
   }
 });
+test('CLI 主模型正常但回退链有受限路由时不交题，正文只提名称时正常',async()=>{
+  const f=fixture(),p=f.turn({...j,action:'deliver'});
+  f.init({init:{cwd:j.project,permission_mode:'request-review',model:'gemini',
+    routingConfig:{fallbackChain:[{provider:'google'},{modelAlias:'opusplan'}]}}});
+  f.close();await assert.rejects(p,{code:'anthropic-restricted'});assert.equal(f.sent(),'');
+  const g=fixture(),q=g.turn({...j,action:'deliver'});
+  g.init({init:{cwd:j.project,permission_mode:'request-review',model:'gemini',availableModels:['Claude']}});
+  g.result({response:'只提到 Claude，没有选用该模型'});g.close();
+  assert.equal(g.opened(),1);assert.equal((await q).body,'只提到 Claude，没有选用该模型');
+});
 test('错误会话、目录、跳过许可或在 init 前取消，任何一个都不发提示词',async()=>{
   for(const change of [{conversation_id:j.nativeId},{init:{cwd:j.project,permission_mode:'always-proceed'}},{init:{cwd:path.dirname(j.project),permission_mode:'request-review'}},null]){
     const f=fixture(),p=f.turn();if(change===null)f.cancel();

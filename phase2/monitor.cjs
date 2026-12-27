@@ -16,6 +16,13 @@ function meter(db,now=Date.now){
     const stored=JSON.parse(r.options);
     const extended=option('max-rounds');
     if(!Object.hasOwn(stored,'maxRounds')&&extended!=null)stored.maxRounds=Number(extended);
+    const allocation=JSON.parse(option('workload-options')??'{}');
+    for(const key of ['codexNoticePct','codexBelowPct','googleReservePct'])
+      if(Object.hasOwn(allocation,key))stored[key]=allocation[key];
+    // A 4.3 rollback can raise the shared low thresholds without knowing
+    // about this override. Inherit its alert lines until the next edit.
+    if(Number.isFinite(stored.codexNoticePct)&&stored.codexNoticePct<Math.max(stored.warn5h,stored.warnWeek))
+      stored.codexNoticePct=null;
     return policy({...stored,xMonitor:option('x-enabled')==='true',autoDelegate:option('auto-delegate')==='true'});
   };
   function configure(patch){
@@ -24,7 +31,9 @@ function meter(db,now=Date.now){
     try{
       const prev=cfg(get()),next=policy({...prev,...patch});
       // Keep 3.6's strict, shared options schema readable across a rollback.
-      const {xMonitor,autoDelegate,maxRounds,...legacy}=next;
+      const {xMonitor,autoDelegate,maxRounds,codexNoticePct,codexBelowPct,googleReservePct,...legacy}=next;
+      db.prepare("INSERT OR REPLACE INTO meter_event VALUES('workload-options',?)")
+        .run(JSON.stringify({codexNoticePct,codexBelowPct,googleReservePct}));
       // Old clients only accept 1..20. Omission rolls them back to their own
       // safe default. Modern clients read a larger explicit value separately.
       if(maxRounds!=null&&maxRounds<=20)legacy.maxRounds=maxRounds;
@@ -39,6 +48,7 @@ function meter(db,now=Date.now){
       if(prev.xMonitor!==next.xMonitor)db.exec("DELETE FROM meter_event WHERE kind='x-news'");
       if(prev.codex5h!==next.codex5h)db.exec("DELETE FROM alert_states WHERE bucket='codex/5h'");
       if(prev.codexWeekly!==next.codexWeekly)db.exec("DELETE FROM alert_states WHERE bucket='codex/weekly'");
+      if(prev.codexNoticePct!==codexNoticePct)db.exec("DELETE FROM alert_states WHERE bucket LIKE 'codex/%'");
       db.exec('COMMIT');
       return next;
     }catch(e){db.exec('ROLLBACK');throw e;}

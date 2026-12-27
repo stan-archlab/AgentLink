@@ -4,6 +4,7 @@ const {execFile}=require('node:child_process');
 const windows=['5h','weekly'], groups=['gemini','3p'];
 const defaultPolicy=Object.freeze({
   group:'gemini',notice5h:10,noticeWeek:10,warn5h:5,warnWeek:5,critical5h:1,criticalWeek:1,
+  codexNoticePct:null,codexBelowPct:null,googleReservePct:20,
   lowAction:'ask',criticalAction:'codex',codex5h:'auto',codexWeekly:true,desktopAlert:true,xMonitor:false,pollSeconds:45,maxRounds:null,autoDelegate:false,timeoutMinutes:10,budgetPct:0
 });
 function policy(overrides={}){
@@ -12,10 +13,12 @@ function policy(overrides={}){
   if(Object.keys(overrides).some(k=>!Object.hasOwn(defaultPolicy,k)))invalid();
   const p={...defaultPolicy,...overrides};
   if(!groups.includes(p.group)||!['ask','codex'].includes(p.lowAction)||!['ask','codex'].includes(p.criticalAction))invalid();
-  for(const k of ['notice5h','noticeWeek','warn5h','warnWeek','critical5h','criticalWeek','budgetPct']){
+  for(const k of ['notice5h','noticeWeek','warn5h','warnWeek','critical5h','criticalWeek','budgetPct','googleReservePct']){
     if(!Number.isFinite(p[k])||p[k]<0||p[k]>100)invalid();
   }
   if(p.critical5h>p.warn5h||p.criticalWeek>p.warnWeek||p.warn5h>p.notice5h||p.warnWeek>p.noticeWeek)invalid();
+  if(p.codexNoticePct!==null&&(!Number.isFinite(p.codexNoticePct)||p.codexNoticePct<Math.max(p.warn5h,p.warnWeek)||p.codexNoticePct>100))invalid();
+  if(p.codexBelowPct!==null&&(!Number.isFinite(p.codexBelowPct)||p.codexBelowPct<=0||p.codexBelowPct>100))invalid();
   if(!['auto',true,false].includes(p.codex5h)||typeof p.codexWeekly!=='boolean'||typeof p.desktopAlert!=='boolean'||typeof p.xMonitor!=='boolean')invalid();
   if(!Number.isInteger(p.pollSeconds)||p.pollSeconds<30||p.pollSeconds>300)invalid();
   if((p.maxRounds!==null&&(!Number.isSafeInteger(p.maxRounds)||p.maxRounds<1))||typeof p.autoDelegate!=='boolean'||
@@ -140,7 +143,8 @@ function codexView(sample,p=defaultPolicy,now=Date.now(),lastPlan=null){
   const isPro=/^pro(?:max|lite|plus|[-_].*)?$/.test(rulePlan||'');
   const five=p.codex5h==='auto'?!isPro:p.codex5h;
   const enabled=windows.filter(w=>w==='5h'?five:p.codexWeekly);
-  const v=assess(sample,{...p,group:'codex'},now,enabled);
+  const v=assess(sample,{...p,group:'codex',notice5h:p.codexNoticePct??p.notice5h,
+    noticeWeek:p.codexNoticePct??p.noticeWeek},now,enabled);
   return {...v,plan,rulePlan,enabled,action:'inform'};
 }
 module.exports={cliExecutable,parseCodex,codexView,defaultPolicy,policy,parse,query,officialReader,assess,estimate,delta};

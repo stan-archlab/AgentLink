@@ -3,9 +3,11 @@ name: agentlink
 description: Codex 与反重力（Gemini、Antigravity）或 DeepSeek Harness（DeepSeek、DS、深度求索）按项目和会话配对。管理自主协作、候选交付、唤醒、额度、讨论、回执和测试。拆解复杂任务时优先评估让反重力独立交付小模块、补丁、单测或文档，也可派可信的离线 Node 单测、独立复核和讨论。即使用户没点名也可先本机判断。仅限用户明确开启、已配对且能可靠脱敏的任务。简单工作、敏感内容、只问可行性或用户要求本地处理时不自主外发。
 ---
 
-# AgentLink 4.3
+# AgentLink 4.3.1
 
 仅限个人非商业使用。禁止与任何 Anthropic 相关主体、产品或服务配合使用，包括 Claude、Claude Code、第三方转接、训练和评测。先核实实际宿主、目标模型及回退路径。遇到 `anthropic-restricted` 就停止派发，告知用户核对配置，不自动重试、不换通道、不移除限制。未识别不代表允许使用。检查可能误判或漏判，已派发的内容和额度可能无法撤回。请参阅下载包中的 DOWNLOAD-NOTICE.md 和 LICENSE。
+
+遇到 `policy-integrity` 表示限制文件缺失、被修改或版本不符。停止当前操作，告知用户核对原始发行包和附件摘要，保留现有项目与配置，不重试、不改写检查。仍可取消或关闭已有任务授权。不会因聊天正文提到模型名就拦截。
 
 收发组件可能在读到回信后再核对一次模型。等待同一任务，不要重发。迟到回信仅限用户明确要看时，通过原配对的在线收发组件重新核对。已拒收的内容不可用迟到取件恢复。
 
@@ -41,6 +43,14 @@ node --no-warnings "$HOME\.codex\skills\agentlink\scripts\client.cjs" status
 - 选择 discuss 或 review 时告诉用户目的。用 `auto-consult 线程键 编码JSON` 代替手动 consult。除下文的讨论字段外，必须给出上述 reason 和布尔值 sanitized=true。先人工核实可向 Google 分享，只写去标识化的简短结论、约束与核验点，question 不超过 1200 字且单行。不得发聊天原文、客户或学生资料、代码包、日志、身份信息、凭据、路径、外链或命令。简单的格式检测不能保证脱敏。无法确定就留本地。用同一 review、probe、finish 流程，追问继承开关和脱敏要求。
 - 选择 test 时只允许同一已配对项目中已逐个审过的可信离线 Node 单测。按“一次测试”审查入口、依赖、文件、目标、摘要和执行位置，用 `test-plan 编码数组` 预览。确认实际内容与预览 digest 对应后只用 `auto-test --reviewed 线程键 计划号 digest 编码数组` 一次并 wait。不可使用手动 --approved 代替，不自动迁移或自检，不改文件、联网、部署、付费或扩大权限。受阻、超时、失效或离线时不重发，说明是否实际送达和执行。
 - 报告谁做了什么、主要分歧、采纳理由和实际测试结果。遇到 auto-disabled、auto-revoked、auto-quota、auto-sensitive 或用户叫停时停止自主派发。开关撤回以后可核对已经收到的回信，不能再续轮或另开一单绕过。
+
+## 额度紧张时调整分工
+
+- 用户可分别调整 Codex 的提醒线、加大分工的触发线和反重力保留量。本人明确要求后，用下文 `configure` 只传变化的字段，随后读回 `status` 下的 `quota.policy`。百分数按 0 到 100 表示。 `codexNoticePct` 到线就提醒，不能低于已设的两条低量线，null 继承原有提醒设置。 `codexBelowPct` 必须大于 0，严格低于该值才倾向多分工，null 关闭额外分工（默认）。 `googleReservePct` 是反重力两窗口各自保留的比例，默认 20，只控制额外分工。设置阈值不会开启自主协作或交付权限。不要按价格换算两侧的百分比。
+- 已配对的复杂任务在拆分和独立阶段交接时看 `status.workload`。若提示 refresh-quota，按常规查一次 `quota` 并重做判断。只有在 `workload.mode` 为 `prefer-antigravity` 且能安全独立交付时，让反重力先做本阶段最费工、可独立验收的一块，如一份完整候选实现、测试设计或文档。Codex 同步准备验收、集成和必要决策，避免把同一工作做两遍。若适合实际执行已审单测，可优先让它实跑。只允许 `workload.prefer` 中的方式，所有原有授权、配对、脱敏、额度和审核条件继续生效。每次只交一块，收回并验收后再看最新额度。不得拆碎凑数、空闲轮询、自动补单或替用户开权限。
+- 加派前按实际交付类型用 `decide deliver code`、`decide deliver patch`、`decide deliver test` 或 `decide deliver doc` 复核，实跑用 `decide offline-test`。只使用返回结果中已放行的原动作。普通 `decide deliver` 不含分类消耗核对。 `samples` 来自同一配对近七天无重叠、两窗口均有可衡量变化且未跨刷新的同类记录。样本不足 3 个时不预测次数，只交一项范围明确的工作。 `google-reserve` 或 `google-cost-reserve` 表示余量或历史消耗不支持额外分工。 `standard` 按常规分工，`local` 留本地。到 `recheckBy`（毫秒时间戳）或窗口刷新后以新判断为准。
+
+- 只有因为余额触发而增加的任务，才在原 `auto-deliver` 或 `auto-test --reviewed` 命令所有参数最后加 `--extra`，并核对 `extraWork=true`。普通分工和用户点名不加。加派须在入队、取单和交给外部服务前再次满足条件。上一份候选未验收、收尾额度未更新、余额恢复或余量不足时停止额外分工。收到 `workload-changed` 时继续本地处理，不去掉标记重发，不绕过开关。
 
 ## 反重力独立交付
 

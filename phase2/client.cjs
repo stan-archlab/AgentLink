@@ -1,13 +1,13 @@
 'use strict';
-const policy=require('./use-policy.cjs');
+const policy=require('./routing.cjs').policy;
 const {openStore}=require('./store.cjs');
 const sleep=require('node:timers/promises').setTimeout;
 const active=new Set(['pending','sending','sent']);
 const fs=require('node:fs'), path=require('node:path');
 const arity={status:0,projects:0,'pair-plan':[1,2],alias:4,inspect:0,quota:0,configure:1,location:[3,4],create:[2,3],bind:3,verify:3,
-  delivery:1,'auto-deliver':3,candidate:1,resolve:5,worklog:[0,1],
+  delivery:1,'auto-deliver':[3,4],candidate:1,resolve:5,worklog:[0,1],
   wake:[1,2],'ds-status':0,'ds-projects':0,'ds-pair':[3,4],'ds-ask':[2,3],'ds-follow':[3,4],'ds-inspect':[1,2],'ds-present':[1],
-  auto:[0,1],decide:1,'auto-consult':2,'auto-test':5,agenda:[1,2],consult:[2,3],review:2,probe:[2,3],finish:1,discussion:[0,1],report:[0,1],
+  auto:[0,1],decide:[1,2],'auto-consult':2,'auto-test':[5,6],agenda:[1,2],consult:[2,3],review:2,probe:[2,3],finish:1,discussion:[0,1],report:[0,1],
   ask:1,send:1,follow:2,replace:2,approve:1,wait:1,read:1,collect:1,late:1,cancel:1,'test-plan':1,test:4,'cli-plan':[4,5],'cli-test':[7,8],'selfcheck-plan':0,selfcheck:3};
 const requireOk=(ok,code)=>{if(!ok)throw Object.assign(Error(code),{code});};
 const decode=x=>x.startsWith('uri:')?decodeURIComponent(x.slice(4)):x;
@@ -78,7 +78,7 @@ async function main(){
     }
     if(op==='status')return current;
     if(op==='projects')return store.projects(source);
-    if(op==='decide')return store.decide(source,arg);
+    if(op==='decide')return store.decide(source,arg,second);
     if(op==='worklog'){
       requireOk(arg===undefined||/^[1-9][0-9]{0,2}$/.test(arg),'invalid-hours');
       const hours=arg===undefined?24:Number(arg);
@@ -88,7 +88,8 @@ async function main(){
     if(op==='auto-deliver'){
       let spec;
       try{spec=JSON.parse(decode(third));}catch{requireOk(false,'invalid-delivery');}
-      return store.autoDeliver(source,arg,second,spec);
+      requireOk(fourth===undefined||fourth==='--extra','invalid-arguments');
+      return store.autoDeliver(source,arg,second,spec,fourth==='--extra');
     }
     if(op==='candidate')return store.candidate(source,arg);
     if(op==='resolve'){
@@ -99,7 +100,8 @@ async function main(){
       requireOk(arg==='--reviewed'&&second===current.threadKey,'review-required');
       let files;
       try{files=JSON.parse(decode(args[4]));}catch{requireOk(false,'invalid-test');}
-      return store.autoTest(source,files,second,third,fourth);
+      requireOk(args[5]===undefined||args[5]==='--extra','invalid-arguments');
+      return store.autoTest(source,files,second,third,fourth,args[5]==='--extra');
     }
     const payload=()=>{
       try{return JSON.parse(decode(second));}catch{requireOk(false,'invalid-summary');}
@@ -171,7 +173,8 @@ async function main(){
       }
       const online=store.online(),refreshed=online&&!!token&&result.done>=token;
       const estimates=refreshed&&!result.google.missing.length?store.estimates():null;
-      const response={online,refreshed,quota:result,estimates};
+      const workload=refreshed?store.planWork(source,result):{mode:'local',reason:online?'refresh-quota':'offline'};
+      const response={online,refreshed,quota:result,estimates,workload};
       return refreshed?report(response):response;
     }
     if(op==='location'){

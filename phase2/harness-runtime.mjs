@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 const {runtimeRequest}=createRequire(import.meta.url)('./harness.cjs');
-const policy=createRequire(import.meta.url)('./use-policy.cjs');
+const policy=createRequire(import.meta.url)('./routing.cjs').policy;
 export const name='agentlink-harness';
 export const inject=['workspaceRegistry','agents','agentDefaultModel','sessions','sessionTitle','sessionQuery','tools'];
 const fail=code=>{throw Object.assign(new Error(code),{agentlink:code});};

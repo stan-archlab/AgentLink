@@ -2,6 +2,39 @@
 const {createHash}=require('node:crypto');
 const fs=require('node:fs');
 
+// An offline consistency check for the official release, not a signature.
+// It cannot protect against a rewrite of this client or an opaque upstream.
+const expectedPolicy='F4kfJntL8ahCO0+8g9Xy9I6gVAl6xxOSTKf4p/XqbJw=';
+let loadedPolicy;
+function loadPolicy(){
+  const code='policy-integrity';
+  const message='AgentLink 使用限制文件缺失、内容改变或版本不匹配。请核对官方发行包。'
+    +' / Policy missing, modified or mismatched. Verify the original release package.';
+  function stop(){throw Object.assign(Error(code),{code,agentlink:code});}
+  function verify(bytes){
+    if(!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>131072)stop();
+    const source=bytes.toString('utf8');
+    if(!Buffer.from(source).equals(bytes))stop();
+    const normalized=source.replaceAll('\r\n','\n');
+    if(createHash('sha256').update(normalized).digest('base64')!==expectedPolicy)stop();
+    return normalized;
+  }
+  try{
+    const file=require('node:path').join(__dirname,'use-policy.cjs');
+    const st=fs.lstatSync(file);
+    if(!st.isFile()||st.size>131072)stop();
+    // Use the exact verified source. A second require by path could read
+    // an intervening edit or a cached module from another release.
+    const source=verify(fs.readFileSync(file)),target={exports:{}};
+    const init=require('node:vm').compileFunction(source,['module','__dirname'],{filename:'use-policy.cjs'});
+    init(target,__dirname);
+    return Object.freeze({...target.exports,verify});
+  }catch{
+    // Keep cancellation and disabling available. Never expose paths or inputs.
+    return Object.freeze({host:stop,route:stop,verify:stop,code,message,notice:message});
+  }
+}
+
 function realPath(file){
   try{return fs.realpathSync.native(file);}
   catch(e){
@@ -339,4 +372,5 @@ function routing(sql,here,now,home){
   }
   return {thread,binding,placement,location,proposed,pairPlan,setAlias,describe,list,begin,releaseUnsent,expireReservations,candidate,confirm,checkNative,notSent,inspect,nextCheck,finishCheck,inspection};
 }
-module.exports={migrate,routing,uuid,check,active,titleFor,labelText,titleInfo,routeKey,realPath};
+module.exports={migrate,routing,uuid,check,active,titleFor,labelText,titleInfo,routeKey,realPath,
+  get policy(){return loadedPolicy??=loadPolicy();}};

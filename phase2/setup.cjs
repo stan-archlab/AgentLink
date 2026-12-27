@@ -3,7 +3,7 @@
 // pairs. Neither the installer nor a dry run starts a remote agent.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {check}=require('./routing.cjs');
-const policy=require('./use-policy.cjs');
+const policy=require('./routing.cjs').policy;
 const shared=['use-policy.cjs','store.cjs','delivery.cjs','routing.cjs','assignment.cjs','receipt.cjs','discussion.cjs','project.cjs',
   'quota.cjs','x-news.cjs','monitor.cjs','ag-cli.cjs','readers.cjs','worker.cjs','transport.cjs','alert.cjs'];
 const files={
@@ -50,7 +50,10 @@ function setup({home,project,node,exe,google=false,approved=false}){
   const payloads=[];
   const add=(dir,name,obj)=>{
     const f=path.join(src,name);if(!obj)plain(f);
-    payloads.push([path.join(dir,name),obj?Buffer.from(JSON.stringify(obj,null,2)+'\n'):fs.readFileSync(f)]);
+    const bytes=obj?Buffer.from(JSON.stringify(obj,null,2)+'\n'):fs.readFileSync(f);
+    if(name==='use-policy.cjs')policy.verify(bytes);
+    if(name==='routing.cjs')check(fs.readFileSync(path.join(__dirname,name)).equals(bytes),'policy-integrity');
+    payloads.push([path.join(dir,name),bytes]);
   };
   add(skill,'SKILL.md');
   for(const file of files.client)add(scripts,file);

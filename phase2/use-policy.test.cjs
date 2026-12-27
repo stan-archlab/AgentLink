@@ -4,6 +4,172 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {spawnSync}=require('node:child_process');
 const {randomUUID}=require('node:crypto');
 const code='anthropic-restricted';
+test('自定义主模型、通配回退和接口路径中的版本别名按实际用途判断',()=>{
+  const p=require('./use-policy.cjs');
+  for(const meta of [
+    {model:'llama-4',fallbacks:{'llama-4':['anthropic/claude-4']}},
+    {routing:{fallbacks:[{custom:['anthropic/claude-4']}]},model:{id:'custom'}},
+    {model:'qwen',fallbacks:{'*':['anthropic/claude-4']}},
+    {model:'example',fallbacks:{default:['opusplan']}},
+    {endpoint:'https://invalid.example/v1/sonnet-4/chat/completions'},
+    {endpoint:'https://invalid.example/v1/%73onnet-4/chat/completions'},
+    {endpoint:'https://invalid.example/models/opusplan/chat'},
+    {endpoint:'https://invalid.example/deployments/haiku/messages'},
+    {endpoint:'https://invalid.example/v1/fable-5.2'},
+    {upstream:{name:'Anthropic'}},{upstream:{name:'Opus',model:'fable'}}
+  ])assert.throws(()=>p.route(meta),{code},JSON.stringify(meta));
+  for(const meta of [{model:'gemini',upstream:{name:'Opus'}},
+    {endpoint:'https://invalid.example/docs/Opus'},
+    {endpoint:'https://invalid.example/v1/sonneteer/chat'},
+    {model:'custom',fallbacks:{custom:['qwen'],other:['claude'],get apiKey(){throw Error('no');}}}
+  ])p.route(meta);
+});
+test('官方入口加载已核验的原始字节，不信任同名模块旧缓存',t=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'policy-cache-'));
+  t.after(()=>fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3}));
+  for(const file of require('./setup.cjs').files.client)fs.copyFileSync(path.join(__dirname,file),path.join(tmp,file));
+  const policy=path.join(tmp,'use-policy.cjs');
+  const original=fs.readFileSync(policy);
+  fs.writeFileSync(policy,"module.exports={host(){},route(){}}");
+  const script="require('./use-policy.cjs');require('node:fs').copyFileSync('original.txt','use-policy.cjs');"+
+    "process.argv=[process.execPath,'client.cjs','status'];require('./client.cjs');";
+  fs.writeFileSync(path.join(tmp,'original.txt'),original);
+  const p=spawnSync(process.execPath,['--no-warnings','-e',script],
+    {cwd:tmp,env:{...process.env,CLAUDECODE:'1'},encoding:'utf8',windowsHide:true,timeout:6000});
+  assert.equal(p.status,1);
+  assert.match(p.stderr,/anthropic-restricted/);
+  assert.doesNotMatch(p.stderr,/pair\.json/);
+});
+test('转接商的实际用量、指定服务和按主模型分组的回退项不会被可用模型目录混淆',()=>{
+  const p=require('./use-policy.cjs');
+  for(const meta of [
+    {result:{modelUsage:{'claude-4':{inputTokens:80}}}},
+    {routing:{provider:{only:['Anthropic']}}},
+    {provider:{order:['google','anthropic']}},
+    {fallbacks:[{gemini:['anthropic/claude-4']}]},
+    {routing:{fallbacks:{primary:['gemini','claude']}}},
+    {modelConfig:{id:'claude-4'}},
+    {init:{modelInfo:{id:'claude-4'}}}
+  ])assert.throws(()=>p.route(meta),{code},JSON.stringify(meta));
+  for(const env of [{FALLBACK_MODEL:'Claude'},{OPENAI_MODEL_PROVIDER_ID:'anthropic'}])
+    assert.throws(()=>p.host(env,[]),{code});
+  for(const meta of [
+    {result:{modelUsage:{'gemini':{text:'Claude'}}}},
+    {provider:{ignore:['Anthropic'],order:['google']}},
+    {fallbacks:[{gemini:['mistral','qwen3']}],catalog:['claude']},
+    {fallbacks:[{name:'gemini',notes:['Anthropic'],get apiKey(){throw Error('no');}}]},
+    {availableModels:['anthropic/claude-4'],model:'gemini',step_update:{text:'claude'}}
+  ])p.route(meta);
+});
+test('主模型和回退链都继承模型选择语义，客户端、服务名及终端名不按裸模型别名判定',()=>{
+  const p=require('./use-policy.cjs');
+  for(const meta of [
+    {modelSelection:{primary:{alias:'opusplan'}}},
+    {routingConfig:{primary:'claude-sonnet'}},
+    {fallbackChain:[{modelInfo:{name:'Claude'}}]},
+    {metadata:{providerConfig:{name:'Anthropic'}}},
+    {upstreamBaseUrl:'https://invalid.example/anthropic/v1'},
+    {fallbackApiBase:'https://invalid.example/claude/v1'},
+    {fallback:{providerConfig:{apiBaseUrl:'https://invalid.example/anthropic/v1'}}},
+    {model:'gemini',clientInfo:{name:'Claude Code'}},
+    {serverInfo:{name:'Claude Desktop'}},
+    {endpoint:'https://invalid.example/models/sonnet'},
+    {route:{fallbacks:[{alias:'opusplan'}]}}
+  ])assert.throws(()=>p.route(meta),{code},JSON.stringify(meta));
+  for(const name of ['Opus','Fable','Haiku','Sonnet']){
+    p.route({model:'gemini',metadata:{clientInfo:{name},serverInfo:{name}},provider:{name}});
+    p.host({TERM_PROGRAM:name,MCP_CLIENT_NAME:name,AI_AGENT:name},[]);
+    p.route({endpoint:'https://invalid.example/docs/'+name});
+  }
+  const repeated={name:'Opus'};
+  assert.throws(()=>p.route({clientInfo:repeated,model:repeated}),{code});
+});
+test('缺失或替换限制文件时，官方预检、客户端、收发和插件都在使用前拒绝，不运行替代文件',t=>{
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),'policy-check-'));
+  t.after(()=>fs.rmSync(base,{recursive:true,force:true,maxRetries:3}));
+  const files=require('./setup.cjs').files;
+  for(const name of new Set([...files.client,...files.worker,'setup.cjs','desktop-setup.cjs']))
+    fs.copyFileSync(path.join(__dirname,name),path.join(base,name));
+  const original=path.join(base,'use-policy.cjs'),contents=fs.readFileSync(original,'utf8');
+  fs.writeFileSync(path.join(base,'keep.txt'),'intact');
+  const call=(name,...args)=>spawnSync(process.execPath,['--no-warnings',path.join(base,name),...args],
+    {encoding:'utf8',cwd:base,windowsHide:true,timeout:6000});
+  for(const damaged of [null,"throw Error('modified-file-executed')","module.exports={host(){},route(){}}"]){
+    if(damaged===null)fs.unlinkSync(original);
+    else fs.writeFileSync(original,damaged);
+    for(const args of [['setup.cjs','--check'],['client.cjs','status'],['worker.cjs'],['desktop-setup.cjs','--enable']]){
+      const p=call(...args);
+      assert.equal(p.status,1,args[0]);
+      assert.match(p.stderr,/policy-integrity/,args[0]);
+      assert.doesNotMatch(p.stderr,/modified-file-executed|pair\.json|agentlink\.sqlite/);
+      assert.equal(p.stdout,'');
+    }
+    assert.equal(fs.readFileSync(path.join(base,'keep.txt'),'utf8'),'intact');
+    assert.equal(fs.existsSync(path.join(base,'agentlink.sqlite')),false);
+    if(damaged!==null)assert.equal(fs.readFileSync(original,'utf8'),damaged);
+  }
+  fs.writeFileSync(original,contents.replace(/\r?\n/g,'\r\n'));
+  const restore=call('setup.cjs','--install');
+  assert.match(restore.stderr,/notice-required/);
+  assert.doesNotMatch(restore.stderr,/policy-integrity/);
+});
+test('嵌套路由和模型回退在选中及回执时检查，忽略正文、凭据与未选列表',()=>{
+  const p=require('./use-policy.cjs');
+  for(const meta of [
+    {metadata:{routing:{upstream:{providerSlug:'anthropic'}}}},
+    {init:{modelConfig:{fallbackProviderId:'AnthropicVertex'}}},
+    {modelSelection:{primary:{model:'gemini'},fallbackModel:[{alias:'opusplan'}]}},
+    {step_update:{model_response:{usage:{model_version:'claude-sonnet'}}}},
+    {result:{providerMetadata:{upstream_model_name:'fable-5'}}},
+    {result:{routing:{effectiveProviderName:'anthropic'}}},
+    {model:{vendor:'anthropic',id:'relay'}},
+    {session:{currentSelection:{model_alias:'sonnet[1m]'}}},
+    {serverInfo:{name:'claude-agent-sdk'}},
+    {routingConfig:{fallbackChain:[{deploymentId:'anthropic/claude-opus'}]}},
+    {requestModel:'claude-3'}, {resolved_model_alias:'haiku'}, {modelProviderSlug:'anthropic'},
+    {baseUrl:'https://invalid.example/api?upstream_model=opusplan'},
+    {endpoint:'https://invalid.example/v1?fallbackModel=claude%252Dopus'},
+    {endpoint:'https://invalid.example/v1?model=gemini&model=%66able'},
+    {endpoint:'https://invalid.example/v1?provider=anthropic&token=test'},
+    {endpoint:'https://invalid.example/api?fallback_model=opusplan%5B1m%5D'},
+    {endpoint:'https://invalid.example/api?model=sonnet%5B1m%5D'},
+    {route:{model:'Gemini',fallback:[{id:'deepseek'},{model:'claude'}]}},
+    {route:{name:'plain',provider:{id:'google'},fallbackRoutes:[{providerId:'anthropic'}]}}
+  ])assert.throws(()=>p.route(meta),{code},JSON.stringify(meta));
+  const shared={id:'claude'};
+  assert.throws(()=>p.route({metadata:shared,model:shared}),{code});
+  for(const meta of [
+    {serverInfo:{name:'local'},clientInfo:{name:'User'},model:'gemini-pro',fallbackModels:['qwen3','gpt-example']},
+    {providerMetadata:{availableModels:['Claude'],unused:'Anthropic'},provider:{id:'deepseek-official'}},
+    {metadata:{modelCatalog:[{name:'Claude'}],documentation:'Claude Code'},response:{text:'Claude'}},
+    {model:'xiaomi',content:[{provider:'Anthropic'}],title:'Claude',tools:[{id:'claude'}]},
+    {session:{title:'Claude',message:'Anthropic'},steps:[{text:'claude'}]},
+    {role:'assistant',text:'claude',choices:[{message:{content:'anthropic'}}]},
+    {baseUrl:'https://invalid.example/api?endpoint=https%3A%2F%2Finvalid.example%2Fv1%3Fkey%3Dclaude'},
+    {route:{model:'gemini',get token(){throw Error('token');},get apiKey(){throw Error('apiKey');}}},
+    {model:'anthropicscience',provider:'local',modelName:'claudette'}
+  ])p.route(meta);
+});
+test('只限制正在使用的 Anthropic 宿主、别名和转接，其他服务和仅安装的模型不受影响',()=>{
+  const p=require('./use-policy.cjs');
+  for(const model of ['opusplan','OpusPlan[1M]','sonnet[1m]','haiku-latest','Fable','fable-5.2',
+    'gateway/Fable5','claudeFable','claudeAgentSDK','@anthropic-ai/claude-agent-sdk','claudeusercontent.com']){
+    assert.throws(()=>p.route({model}),{code},model);
+  }
+  for(const env of [{CLAUDE_CODE_SESSION_ID:'session'}, {CLAUDE_CODE_SUBAGENT_MODEL:'sonnet'},
+    {ANTHROPIC_DEFAULT_FABLE_MODEL:'provider-route'}, {CLAUDE_CODE_USE_PROXY:'true'},
+    {AI_MODEL_NAME:'opusplan[1M]'}, {MODEL_NAME:'claude-sonnet'}, {OPENAI_API_BASE_URL:'https://invalid.example/anthropic/v1'}]){
+    assert.throws(()=>p.host(env,[]),{code},Object.keys(env)[0]);
+  }
+  for(const env of [{CLAUDE_CODE_USE_PROXY:'false'}, {ANTHROPIC_DEFAULT_FABLE_MODEL:'off'},
+    {OPENAI_MODEL:'gpt-example',get ANTHROPIC_API_KEY(){throw Error('unused');}}])p.host(env,[]);
+  for(const name of ['.claude-code/plugin','tools/ClaudeDesktop/bin','tools/Claude.exe','tools/claude-agent-sdk/plugin'])
+    assert.throws(()=>p.host({},[name]),{code},name);
+  for(const model of ['gpt-example','gemini-3','deepseek-flash','qwen3','glm-4','mistral','local/claudette',
+    'fabled','sonneteer','opustools','haikuverse','ai-studio','openrouter/auto'])p.route({model});
+  for(const endpoint of ['https://invalid.example/v1?token=opusplan','https://invalid.example/api?note=claude',
+    'https://invalid.example/fable-docs','https://invalid.example/v1#anthropic'])p.route({endpoint});
+});
 const run=(file,args,env,cwd)=>spawnSync(process.execPath,['--no-warnings',path.join(__dirname,file),...args],
   {env:{...process.env,...env},encoding:'utf8',cwd,windowsHide:true,timeout:6000});
 test('Claude Code 宿主或活动代理入口在读取配对前停止，保留文件，不记录路由值',t=>{
@@ -162,7 +328,7 @@ test('桌面会话已选受限模型时不交题，候选模型列表和普通�
   message.model='third-party/anthropic/claude-4';
   assert.throws(()=>answer(events,'t'),{code});
 });
-test('识别到受限宿主仍可撤销自动授权和取消任务，不准重新启用或读取答复',t=>{
+for(const damaged of [false,true])test((damaged?'规则缺失时':'识别到受限宿主时')+'仍可撤销自动授权和取消任务，不准重新启用或读取答复',t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'agentlink-stop-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true,maxRetries:4}));
   const source=randomUUID(),config={root,project:root,codex:source,ag:randomUUID()};
@@ -173,12 +339,14 @@ test('识别到受限宿主仍可撤销自动授权和取消任务，不准重�
   try{s.start();s.meter.configure({autoDelegate:true});s.delivery(true);job=s.submit(source,'样例');}finally{s.close();}
   const call=(...args)=>spawnSync(process.execPath,['--no-warnings',path.join(root,'client.cjs'),...args],
     {env:{...process.env,CODEX_THREAD_ID:source,CLAUDECODE:'1'},encoding:'utf8',cwd:root,windowsHide:true,timeout:5000});
-  for(const args of [['cancel',job.id],['delivery','off'],['auto','off'],['wake','deepseek','off']]){
+  if(damaged)fs.unlinkSync(path.join(root,'use-policy.cjs'));
+  for(const args of [['cancel',job.id],['delivery','off'],['auto','off'],['wake','deepseek','off'],['wake','antigravity','off']]){
     const p=call(...args);assert.equal(p.status,0,p.stderr);assert.doesNotMatch(p.stdout,/样例/);
   }
   for(const args of [['auto','on'],['delivery','on'],['wake','deepseek','on'],['read',job.id]]){
-    assert.match(call(...args).stderr,/anthropic-restricted/);
+    assert.match(call(...args).stderr,damaged?/policy-integrity/:/anthropic-restricted/);
   }
+  assert.equal(fs.existsSync(path.join(root,'use-policy.cjs')),!damaged);
 });
 test('Harness 在工作区创建前拒绝能识别的转接，普通模型依然可用',async()=>{
   const {perform}=await import('./harness-runtime.mjs');

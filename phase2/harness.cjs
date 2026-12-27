@@ -6,7 +6,7 @@ const {spawn,execFile}=require('node:child_process');
 const {randomBytes,randomUUID}=require('node:crypto');
 const {check,uuid,routeKey,realPath}=require('./routing.cjs');
 const discussion=require('./discussion.cjs');
-const policy=require('./use-policy.cjs');
+const policy=require('./routing.cjs').policy;
 const jobKey=()=>randomBytes(8).toString('hex');
 const keyOK=s=>typeof s==='string'&&/^[0-9a-f]{16}$/.test(s);
 const sessionOK=s=>typeof s==='string'&&s.startsWith('session-')&&uuid(s.slice(8));

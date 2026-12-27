@@ -55,6 +55,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       "CREATE TABLE IF NOT EXISTS projects(project TEXT PRIMARY KEY, label TEXT, box TEXT UNIQUE, target TEXT UNIQUE, state TEXT, created INTEGER);");
     const fields=new Set(all("PRAGMA table_info(jobs)").map(x=>x.name));
     const extra={project:'TEXT',box:'TEXT',kind:'TEXT',chain:'TEXT',prior:'TEXT',action:'TEXT',consent:'TEXT',pre:'TEXT',post:'TEXT',postState:'TEXT',supersededBy:'TEXT',channel:'TEXT',overlap:'INTEGER DEFAULT 0',directOwner:'INTEGER NOT NULL DEFAULT 0',observed:'INTEGER'};
+    extra.extraWork='INTEGER NOT NULL DEFAULT 0';
     for(const [k,type] of Object.entries(extra))if(!fields.has(k))db.exec("ALTER TABLE jobs ADD COLUMN "+k+" "+type);
     const routing=new Set(all("PRAGMA table_info(projects)").map(x=>x.name));
     if(!routing.has('requestedTitle')){
@@ -126,6 +127,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   function display(j){
     const info=Object.fromEntries(cols.split(',').map(k=>[k,j[k]]));
+    info.extraWork=j.extraWork===1;
     info.autoReason=rounds.delegation(j.chain)?.reason??null;
     const brief=rounds.brief(j);if(brief)info.discussion=brief;
     if(j.action==='test')info.execution=require('./assignment.cjs').view(sql,j);
@@ -137,8 +139,9 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   function status(source){
     thread(source);expire();
     const jobs=all("SELECT * FROM jobs WHERE source=? AND project=? ORDER BY created DESC,rowid DESC LIMIT 8",source,here.key).map(display);
-    return {version:'4.3',online:online(),source,project:here.label,projectKey:here.box,delivery:drafts.settings(),
-      ...routes.describe(source),jobs,quota:m.view()};
+    const quota=m.view();
+    return {version:'4.3.1',online:online(),source,project:here.label,projectKey:here.box,delivery:drafts.settings(),
+      ...routes.describe(source),jobs,quota,workload:planWork(source,quota)};
   }
   function projects(source){expire();return routes.list(source);}
   function visibleBody(job,body){
@@ -163,7 +166,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     const body=lateBody(j);check(body,'no-late-reply');
     check(token&&uuid(j.target),'late-check-required');
     const {state}=routes.inspection(source,token,j.target);
-    if(state===require('./use-policy.cjs').code)issue(id,state);
+    if(state===require('./routing.cjs').policy.code)issue(id,state);
     check(['available','not-reported'].includes(state),state);
     return {id,status:'late-reference',body:visibleBody(j,body)};
   }
@@ -205,30 +208,108 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     check(typeof planId==='string'&&/^[a-f0-9]{32}$/.test(planId),'invalid-test-plan');
     return insert(source,'运行本次已核对的离线 Node 测试。',false,'test',{expectedKey,move,plan:{...plan,planId}});
   }
+  // A preference never grants an action. Use the same preflight for help
+  // displayed in status, quota refreshes and individual intent decisions.
+  function holdFor(source,v,route,ownId=''){
+    if(!v.policy.autoDelegate)return 'auto-disabled';
+    if(route?.state!=='bound'||!uuid(route.target))return 'project-unbound';
+    if(!online())return 'offline';
+    if(q('SELECT 1 FROM jobs WHERE project=? AND source=? AND id<>? AND status IN '+active,route.project,source,ownId))return 'busy';
+    return discussion.autoQuota(v);
+  }
+  // Only account deltas, never prompts or answers. A test draft and an
+  // actual test run have different cost profiles. Ignore overlapping jobs.
+  function observedCost(source,route,group,reason,kind,at){
+    const run=reason==='offline-test';
+    if(!run&&!(reason==='deliver'&&kind))return null;
+    const rows=all("SELECT j.pre,j.post FROM jobs j LEFT JOIN deliveries d ON d.job=j.id "+
+      "WHERE j.project=? AND j.source=? AND j.target=? AND j.action=? AND (d.kind=? OR j.action='test') "+
+      "AND j.status='received' AND j.postState='done' AND j.overlap=0 AND j.received>=? "+
+      "ORDER BY j.received DESC,j.rowid DESC LIMIT 100",route.project,source,route.target,run?'test':'deliver',kind??null,at-7*86400000);
+    const windows=['5h','weekly'],peak={'5h':0,weekly:0};
+    let samples=0;
+    for(const row of rows){
+      let a,b;
+      try{a=JSON.parse(row.pre);b=JSON.parse(row.post);}catch{continue;}
+      if(!Number.isFinite(a?.at)||!Number.isFinite(b?.at)||a.at<at-7*86400000||b.at>at||b.at<a.at)continue;
+      const valid=s=>windows.every(w=>{
+        const bucket=s[group]?.[w];
+        return Number.isFinite(bucket?.fraction)&&bucket.fraction>=0&&bucket.fraction<=1&&
+          Number.isFinite(bucket.reset)&&bucket.reset>s.at;
+      });
+      if(!valid(a)||!valid(b))continue;
+      const diff=delta(a,b,group);
+      if(!diff||!windows.every(w=>diff[w]>0))continue;
+      for(const w of windows)peak[w]=Math.max(peak[w],diff[w]);
+      if(++samples===20)break;
+    }
+    return {samples,peak:samples>=3?peak:null};
+  }
+  function planWork(source,v,reason,kind,route=routes.binding(source),ownId){
+    const hold=holdFor(source,v,route,ownId);
+    if(hold)return {mode:'local',reason:hold};
+    const {policy:p,codex:c,google:g}=v;
+    const standard=reason=>({mode:'standard',reason});
+    if(p.codexBelowPct===null)return standard('preference-off');
+    if(q("SELECT 1 FROM jobs WHERE project=? AND source=? AND target=? AND postState='waiting' LIMIT 1",
+      route.project,source,route.target))return standard('awaiting-quota');
+    if(q("SELECT 1 FROM jobs j JOIN deliveries d ON d.job=j.id WHERE j.project=? AND j.source=? AND j.target=? "+
+      "AND j.status='received' AND d.digest IS NOT NULL AND d.verdict IS NULL LIMIT 1",
+      route.project,source,route.target))return standard('awaiting-review');
+    if(!c.enabled.length)return standard('no-codex-window');
+    const raw=m.current();
+    if(raw.codex?.at!==c.checked||raw.google?.at!==g.checked)return {mode:'local',reason:'refresh-quota'};
+    // Compare original fractions. The two-decimal display can round up to
+    // the boundary, and balances from different providers are not fungible.
+    const low=c.enabled.filter(w=>raw.codex.codex[w].fraction+Number.EPSILON<p.codexBelowPct/100);
+    if(!low.length)return standard('codex-above-threshold');
+    const windows=['5h','weekly'],group=raw.google[p.group];
+    const limited=windows.filter(w=>group[w].fraction+Number.EPSILON<p.googleReservePct/100);
+    if(limited.length)return {...standard('google-reserve'),limited};
+    const cost=observedCost(source,route,p.group,reason,kind,g.checked);
+    if(cost?.peak){
+      const tight=windows.filter(w=>{
+        const after=group[w].fraction-cost.peak[w];
+        return after+1e-10<p.googleReservePct/100||after<=(w==='5h'?p.notice5h:p.noticeWeek)/100+1e-7;
+      });
+      if(tight.length)return {...standard('google-cost-reserve'),limited:tight,samples:cost.samples};
+    }
+    const delivery=drafts.settings().effective;
+    return {mode:'prefer-antigravity',reason:'codex-below-threshold',low,
+      prefer:delivery?['deliver','offline-test']:['offline-test'],batch:1,
+      samples:cost?.samples??null,estimate:cost?.peak?'recent-peak':'unknown',
+      recheckBy:Math.min(c.checked+90000,g.checked+90000,...c.enabled.map(w=>c.windows[w].reset??Infinity),
+        ...windows.map(w=>g.windows[w].reset??Infinity))};
+  }
+  function extraAllowed(j,v){
+    const route=routes.binding(j.source,j.project);
+    if(route?.target!==j.target)return false;
+    const reason=j.action==='test'?'offline-test':'deliver';
+    const plan=planWork(j.source,v,reason,j.deliveryKind,route,j.id);
+    return plan.mode==='prefer-antigravity'&&plan.prefer.includes(reason);
+  }
   // Only the caller classifies a task. This decision is local and has no
   // message payload, route creation, test execution or quota refresh effects.
-  function decide(source,reason){
+  function decide(source,reason,kind){
     thread(source);
     const actions={tradeoff:'discuss',blocked:'discuss',review:'review','offline-test':'test',deliver:'deliver',
       routine:'local',sensitive:'local',write:'local','local-only':'local'};
     check(Object.hasOwn(actions,reason),'invalid-intent');
-    const local=why=>({action:'local',reason:why});
+    check(kind===undefined||reason==='deliver'&&['code','patch','doc','test'].includes(kind),'invalid-intent');
     const v=m.view();
+    const local=why=>({action:'local',reason:why,...(v.policy.codexBelowPct===null?{}:{workload:{mode:'local',reason:why}})});
     if(!v.policy.autoDelegate)return local('auto-disabled');
     if(reason==='deliver'&&!drafts.settings().enabled)return local('delivery-disabled');
     if(actions[reason]==='local')return local(reason);
-    const route=routes.binding(source);
-    if(route?.state!=='bound'||!uuid(route.target))return local('project-unbound');
-    if(!online())return local('offline');
-    if(q('SELECT 1 FROM jobs WHERE project=? AND source=? AND status IN '+active,here.key,source))return local('busy');
-    const hold=discussion.autoQuota(v);
-    if(hold)return local(hold);
-    return {action:actions[reason],reason,threadKey:routes.describe(source).threadKey,...(reason==='deliver'?{target:route.target}:{})};
+    const route=routes.binding(source),workload=planWork(source,v,reason,kind,route);
+    if(workload.mode==='local')return local(workload.reason);
+    return {action:actions[reason],reason,threadKey:routes.describe(source).threadKey,...(reason==='deliver'?{target:route.target}:{}),
+      ...(v.policy.codexBelowPct===null?{}:{workload})};
   }
-  function autoDeliver(source,expectedKey,target,input){
+  function autoDeliver(source,expectedKey,target,input,extraWork=false){
     const {kind,question}=delivery.prepare(input);
     check(expectedKey===routes.describe(source).threadKey,'thread-approval-required');
-    return insert(source,question,false,'deliver',{expectedKey,target,kind,autoReason:'deliver'});
+    return insert(source,question,false,'deliver',{expectedKey,target,kind,autoReason:'deliver',extraWork});
   }
   function boundDelivery(source,id){
     const j=owned(source,id),r=routes.binding(source);
@@ -264,7 +345,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     const data=discussion.prepare(summary,true);
     return insert(source,data.question,false,'ask',{expectedKey,discuss:data,autoReason:reason});
   }
-  function autoTest(source,files,expectedKey,planId,digest){
+  function autoTest(source,files,expectedKey,planId,digest,extraWork=false){
     check(m.settings().autoDelegate,'auto-disabled');
     check(typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest),'review-required');
     check(typeof planId==='string'&&/^[a-f0-9]{32}$/.test(planId),'invalid-test-plan');
@@ -273,7 +354,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     check(plan.digest===digest,'test-changed');
     check(['project','terminal'].includes(plan.method),'auto-scope');
     return insert(source,'运行本次已核对的离线 Node 测试。',false,'test',
-      {expectedKey,plan:{...plan,planId},autoReason:'offline-test'});
+      {expectedKey,plan:{...plan,planId},autoReason:'offline-test',extraWork});
   }
   function insert(source,text,asyncMode,action,options={}){
     thread(source);check(validText(text),'invalid-text');
@@ -328,6 +409,10 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
         if(action==='ask')discussion.checkSanitized(options.discuss);
       }
       check(!q("SELECT 1 FROM jobs WHERE project=? AND source=? AND status IN "+active,here.key,source),'busy');
+      if(options.extraWork){
+        check(auto&&['test','deliver'].includes(action),'auto-scope');
+        check(extraAllowed({id,source,action,project:here.key,target:b.target,deliveryKind:options.kind},m.view()),'workload-changed');
+      }
       const inserted=change("INSERT OR IGNORE INTO jobs(id,source,target,status,created,deadline,question,notify,project,box,kind,chain,prior,action) VALUES (?,?,?,'pending',?,?,?,?,?,?,?,?,?,?)",id,source,b.target,t,deadline,text.trim(),asyncMode?'requested':'off',here.key,b.box,text.length<=400?'short':'long',chain,options.replace||options.follow||null,action);
       check(inserted,'busy');
       if(options.discuss)rounds.reserve(id,chain,options.discuss);
@@ -336,7 +421,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
         require('./assignment.cjs').reserve(sql,id,options.plan,b,now());
         if(moving)projectsApi.reserve(id,b);
       }
-      change("UPDATE jobs SET channel=? WHERE id=?",action==='verify'?'scratch':b.channel,id);
+      change("UPDATE jobs SET channel=?,extraWork=? WHERE id=?",action==='verify'?'scratch':b.channel,options.extraWork?1:0,id);
       if(options.direct){
         change('UPDATE jobs SET directOwner=1 WHERE id=?',id);
         const job=claim(id,options.direct.origin);
@@ -443,7 +528,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       const j=q("SELECT * FROM jobs WHERE id=? AND status='pending'",id);
       if(!j)return;
       if(origin?.id===j.source&&origin.restricted===true){
-        const issue=require('./use-policy.cjs').code;
+        const issue=require('./routing.cjs').policy.code;
         routes.releaseUnsent(j.id);
         change("UPDATE jobs SET status='blocked',issue=?,question=NULL,notify='suppressed' WHERE id=?",issue,j.id);
         change("UPDATE test_runs SET state='blocked',issue=?,permit=NULL WHERE job=? AND state='planned'",issue,j.id);
@@ -473,6 +558,10 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       }
       if(auto&&(rounds.revoked(auto)||discussion.autoQuota(view))){
         change("UPDATE jobs SET status='blocked',issue=?,question=NULL WHERE id=?",rounds.revoked(auto)?'auto-revoked':'auto-quota',j.id);
+        return;
+      }
+      if(j.extraWork&&(!auto||!extraAllowed(j,view))){
+        change("UPDATE jobs SET status='blocked',issue='workload-changed',question=NULL WHERE id=?",j.id);
         return;
       }
       let gate=checkBudget(j,p)?view.google.action:'budget';
@@ -509,6 +598,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       const reason=rounds.revoked(auto)?'auto-revoked':
         j.action==='deliver'&&(auto?.reason!=='deliver'||!j.deliveryKind||drafts.current(j)!==j.deliveryKind)?'delivery-revoked':
         auto&&discussion.autoQuota(view)?'auto-quota':
+        j.extraWork&&(!auto||!extraAllowed(j,view))?'workload-changed':
         !checkBudget(j,view.policy)?'budget':
         gate!=='allow'&&!(j.consent===gate&&['ask','check'].includes(gate))?gate:
         j.action==='ask'?rounds.preSend(j,view):null;
@@ -602,7 +692,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   function issue(id,reason){
     if(!db.isTransaction)return transaction(()=>issue(id,reason));
-    if(change("UPDATE jobs SET status='invalid',issue=?,notify='suppressed' WHERE id=? AND (status='sent' OR (status='expired' AND ?))",reason,id,+(reason===require('./use-policy.cjs').code))){
+    if(change("UPDATE jobs SET status='invalid',issue=?,notify='suppressed' WHERE id=? AND (status='sent' OR (status='expired' AND ?))",reason,id,+(reason===require('./routing.cjs').policy.code))){
       change("UPDATE test_runs SET state='blocked',issue=?,permit=NULL WHERE job=? AND state='dispatched'",reason,id);
       channels.get(id)?.stop();
     }
@@ -624,7 +714,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   return {root,brain,meter:m,cliAlive,postReady,suppress,cliFail,recordTrace,projects,pairPlan:routes.pairPlan,setAlias:routes.setAlias,location:routes.location,checkNative:routes.checkNative,notSent:routes.notSent,serveTest,
     inspect,inspection:routes.inspection,nextCheck:routes.nextCheck,finishCheck:routes.finishCheck,
     agenda:(source,depth,limit)=>{thread(source);return discussion.plan(m.view(),depth,limit);},
-    decide,autoConsult,autoTest,autoDeliver,delivery:drafts.settings,candidate,resolveDelivery,workItems,
+    decide,planWork,autoConsult,autoTest,autoDeliver,delivery:drafts.settings,candidate,resolveDelivery,workItems,
     beforeSend,direct,consult,probe,reviewReceipt,review:rounds.review,finish:rounds.finish,discussion:(source,id)=>transaction(()=>{expire();thread(source);return rounds.report(source,id);}),
     status,read,submit,planTest,assignTest,cancel,collect,late,bind,createProject,verify,approve,start,pulse,pending,claim,sent,waiting,receive,saveAfter,estimates,canNotify,notified,issue,online,close};
 }

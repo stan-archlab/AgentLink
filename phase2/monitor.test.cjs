@@ -17,6 +17,41 @@ function setup(t){
   }
   return {m,sample,advance,now,reset};
 }
+test('Codex 提醒线独立，分工设置只保存在扩展项，旧配置可读，非法修改整体回滚',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const m=meter(db),opts={codexNoticePct:15,codexBelowPct:10,googleReservePct:32};
+  assert.equal(m.settings().codexNoticePct,null);
+  assert.equal(m.settings().codexBelowPct,null);
+  const configured=m.configure(opts);
+  const legacy=JSON.parse(db.prepare('SELECT options FROM meter').get().options);
+  for(const k of Object.keys(opts))assert.equal(Object.hasOwn(legacy,k),false);
+  const again=meter(db);
+  assert.deepEqual(again.settings(),configured);
+  const at=Date.now(),b={fraction:.15,reset:at+60000};
+  const data={google:{at,gemini:{'5h':b,weekly:b}},codex:{at,plan:'pro',codex:{weekly:b}}};
+  assert.deepEqual(again.record(data).alerts.map(a=>a.group),['codex']);
+  assert.equal(again.view().google.level,'normal');
+  assert.equal(again.record(data).alerts.length,0);
+  for(const bad of [{codexNoticePct:4},{codexNoticePct:'10'},{codexBelowPct:-1},{codexBelowPct:0},{codexBelowPct:101},
+    {googleReservePct:101},{googleReservePct:null},{googleReservePct:NaN},{codexBelowPct:true}]){
+    assert.throws(()=>again.configure({...bad,autoDelegate:true}),/invalid-policy/);
+    assert.deepEqual(m.settings(),configured);
+  }
+  again.configure({codexNoticePct:null,codexBelowPct:null});
+  assert.equal(m.view().codex.level,'normal');assert.equal(m.settings().googleReservePct,32);
+  assert.equal(m.settings().autoDelegate,false);
+});
+test('旧客户端提高低量阈值后仍能查看、关闭自主协作和重新设置提醒',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const m=meter(db);
+  m.configure({codexNoticePct:10,codexBelowPct:10,autoDelegate:true});
+  const old=JSON.parse(db.prepare('SELECT options FROM meter').get().options);
+  db.prepare('UPDATE meter SET options=?').run(JSON.stringify({...old,notice5h:20,warn5h:12}));
+  assert.equal(m.view().policy.codexNoticePct,null);
+  assert.equal(m.configure({autoDelegate:false}).autoDelegate,false);
+  assert.throws(()=>m.configure({codexNoticePct:10}),/invalid-policy/);
+  assert.equal(m.configure({codexNoticePct:13}).codexNoticePct,13);
+});
 test('套餐每次重查，Plus 升 Pro 和回退均生效，查询失败不改套餐，手动偏好保留',t=>{
   const {m,sample}=setup(t);
   assert.equal(m.record(sample()).alerts.length,1);

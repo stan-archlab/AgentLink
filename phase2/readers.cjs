@@ -3,7 +3,7 @@ const path=require('node:path');
 const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
 const {query,officialReader,parseCodex}=require('./quota.cjs');
-const policy=require('./use-policy.cjs');
+const policy=require('./routing.cjs').policy;
 function originInfo(id,thread){
   if(!thread||thread.id!==id)return;
   try{policy.route(thread);}catch(e){
@@ -55,7 +55,7 @@ async function readCodex(config,sources=[],includeUsage=true){
         }
       }catch{finish(null);}
     });
-    emit({id:1,method:'initialize',params:{clientInfo:{name:'agentlink_usage',title:'AgentLink usage',version:'4.3'}}});
+    emit({id:1,method:'initialize',params:{clientInfo:{name:'agentlink_usage',title:'AgentLink usage',version:'4.3.1'}}});
   }).catch(()=>null);
 }
 function readers(config){
