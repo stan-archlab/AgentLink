@@ -4,7 +4,7 @@ const {createTransport}=require('./transport.cjs');
 const {inbox,readReply}=require('./receipt.cjs');
 const {setTimeout:sleep}=require('node:timers/promises');
 const fs=require('node:fs');
-const policy=require('./use-policy.cjs');
+const policy=require('./routing.cjs').policy;
 function prompt(job,file) {
   const handshake=['new','verify','bind'].includes(job.action);
   return [

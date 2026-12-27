@@ -5,7 +5,7 @@ const {spawn}=require('node:child_process'),{createInterface}=require('node:read
 const {check,uuid}=require('./routing.cjs');
 const {checkProject,same}=require('./project.cjs');
 const {cliExecutable}=require('./quota.cjs');
-const policy=require('./use-policy.cjs');
+const policy=require('./routing.cjs').policy;
 const error=code=>Object.assign(Error(code),{code});
 function flags(j){
   check(uuid(j.target)&&uuid(j.nativeId)&&j.target!==j.nativeId,'invalid-target');

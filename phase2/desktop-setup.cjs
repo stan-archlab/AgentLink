@@ -54,15 +54,17 @@ function patch(body,plugin,action){
 }
 function manage(home,action){
   check(['--check','--enable','--disable'].includes(action),'usage');
-  if(action!=='--disable')require('./use-policy.cjs').host();
+  if(action!=='--disable')require('./routing.cjs').policy.host();
   const root=path.join(home,'Documents','Codex','AgentLink'),folder=path.join(root,'ds-desktop');
   const scripts=path.join(home,'.codex','skills','agentlink','scripts');
   const profile=path.join(home,'.dsh','profiles','desktop'),file=path.join(profile,'cordis.patch.yml');
   ordinary(profile,true);ordinary(root,true);
-  const parts=['harness-host.cjs','harness-desktop.mjs','harness.cjs','harness-runtime.mjs','routing.cjs','discussion.cjs','use-policy.cjs'];
+  const parts=action==='--disable'?[]:['harness-host.cjs','harness-desktop.mjs','harness.cjs','harness-runtime.mjs',
+    'routing.cjs','discussion.cjs','use-policy.cjs'];
   const payload=parts.map(name=>[name,fs.readFileSync(path.join(__dirname,name))]);
   const hash=createHash('sha256');
   for(const [name,data] of payload){
+    if(name==='use-policy.cjs')require('./routing.cjs').policy.verify(data);
     hash.update(name).update(data);
     if(action!=='--disable'){
       const dst=path.join(scripts,name);ordinary(dst);
@@ -74,7 +76,22 @@ function manage(home,action){
   const marker=path.join(folder,'enabled');
   const oldMarker=!!stat(marker);
   if(oldMarker)ordinary(marker);
-  const savedBuild=oldMarker?fs.readFileSync(marker,'utf8'):build;
+  if(stat(file)){ordinary(file);check(stat(file).size<=2*1024*1024,'unsupported-profile');}
+  const old=stat(file)?fs.readFileSync(file):null,body=old?.toString('utf8')||'';
+  check(!old||Buffer.from(body).equals(old),'unsupported-profile');
+  let savedBuild=oldMarker?fs.readFileSync(marker,'utf8'):build;
+  if(action==='--disable'&&!oldMarker){
+    // A prior stop may have cleared the marker before replacing the profile.
+    // Use only the version token. patch() then compares the *entire* block
+    // against a path rebuilt from the known local root, never the supplied URL.
+    const start=body.indexOf('# AgentLink desktop begin v1 ');
+    if(start>=0){
+      const line=body.slice(start).split(/\r?\n/,4)[3]||'';
+      const candidate=/\/(plugin-[a-f0-9]{24})\/harness-desktop\.mjs"$/.exec(line);
+      check(candidate,'profile-conflict');
+      savedBuild=candidate[1];
+    }
+  }
   check(/^plugin-[a-f0-9]{24}$/.test(savedBuild),'profile-conflict');
   check(action==='--disable'||savedBuild===build,'disable-before-upgrade');
   const dest=path.join(folder,savedBuild);
@@ -85,9 +102,6 @@ function manage(home,action){
       check(fs.readFileSync(f).equals(data),'installer-mismatch');
     }
   }
-  if(stat(file)){ordinary(file);check(stat(file).size<=2*1024*1024,'unsupported-profile');}
-  const old=stat(file)?fs.readFileSync(file):null,body=old?.toString('utf8')||'';
-  check(!old||Buffer.from(body).equals(old),'unsupported-profile');
   const plan=patch(body,path.join(dest,'harness-desktop.mjs'),action);
   const info=(changed,configured)=>({changed,configured,desktopPlugin:state(root)});
   if(action==='--check')return info(false,oldMarker&&plan.found);
@@ -130,7 +144,7 @@ function manage(home,action){
 if(require.main===module){
   try{
     if(process.argv[2]!=='--disable'){
-      const policy=require('./use-policy.cjs');
+      const policy=require('./routing.cjs').policy;
       console.error(policy.notice);
       policy.host();
     }

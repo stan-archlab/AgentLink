@@ -31,6 +31,24 @@ function room(t){
   const send=(data=spec)=>s.autoDeliver(C,key,A,data);
   return {s,w,cfg,key,enable,send,step,sent,reply,balance,api};
 }
+test('上单等收尾采样或候选待验收期间暂停额外派单，验收后按新读数判断',async t=>{
+  const {s,w,enable,send,step,reply,api}=room(t);
+  enable();s.meter.configure({codexBelowPct:90});
+  const j=send();
+  await step();
+  assert.equal(s.status(C).workload.reason,'busy');
+  const refresh=api.quota;let waiting;
+  api.quota=async()=>{
+    waiting=s.status(C).workload.reason;
+    return refresh();
+  };
+  await reply(j);
+  assert.equal(waiting,'awaiting-quota');
+  assert.equal(s.status(C).workload.reason,'awaiting-review');
+  const draft=s.candidate(C,j.id);
+  s.resolveDelivery(C,j.id,draft.digest,'rejected','not-needed');
+  assert.equal(s.status(C).workload.mode,'prefer-antigravity');
+});
 test('候选交付要单独授权，当前项目、线程键和目标均匹配，仅接收简短脱敏规格',t=>{
   const {s,cfg,key,send,balance}=room(t);
   assert.equal(s.decide(C,'deliver').reason,'auto-disabled');

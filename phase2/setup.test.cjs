@@ -44,6 +44,18 @@ test('全新安装不依赖开发机或第一阶段，初始映射为空，所�
   }finally{s.close();}
   assert.throws(()=>setup({...cfg,google:true,approved:true}),/destination-exists/);
 });
+test('从其他源目录安装时核对实际要写入的规则内容，校验失败不创建任何安装路径',t=>{
+  const cfg=example(t);
+  const source=path.join(cfg.project,'phase2','use-policy.cjs');
+  const saved=fs.readFileSync(source);
+  fs.appendFileSync(source,'\n// changed\n');
+  for(const approved of [false,true]){
+    assert.throws(()=>setup({...cfg,google:true,approved}),{code:'policy-integrity'});
+    for(const dir of ['.codex','.gemini','Documents'])assert.equal(fs.existsSync(path.join(cfg.home,dir)),false);
+  }
+  fs.writeFileSync(source,saved);
+  assert.equal(setup({...cfg,google:true}).installed,false);
+});
 test('不接反重力时不创建或依赖 Google 目录，安装不会改写账密和现有配置',t=>{
   const cfg=example(t);const settings=path.join(cfg.home,'.gemini','config','config.json');
   fs.mkdirSync(path.dirname(settings),{recursive:true});fs.writeFileSync(settings,'{"other":1}');
@@ -96,6 +108,40 @@ test('桌面加载器默认不注册，保留既有配置，安装幂等，关�
   assert.equal(fs.existsSync(path.join(v.root,'ds-desktop','enabled')),false);
   const saved=fs.readdirSync(d).filter(n=>n.endsWith('.bak')).map(n=>fs.readFileSync(path.join(d,n),'utf8'));
   assert.ok(saved.includes(original));assert.ok(saved.includes(content+suffix));
+});
+test('规则丢失后仍能停用桌面插件且保留原配置，不允许再次启用',t=>{
+  const cfg=example(t),src=path.join(cfg.project,'phase2');
+  setup({...cfg,approved:true});
+  const dir=path.join(cfg.home,'.dsh','profiles','desktop'),file=path.join(dir,'cordis.patch.yml');
+  fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(file,'- id: keep-this\n');
+  const script=path.join(src,'desktop-setup.cjs');
+  fs.copyFileSync(path.join(__dirname,'desktop-setup.cjs'),script);
+  const call=arg=>require('node:child_process').spawnSync(process.execPath,['--no-warnings',script,arg],
+    {encoding:'utf8',windowsHide:true,cwd:cfg.project,timeout:6000,
+      env:{...process.env,DSH_HOME:'',HOME:cfg.home,USERPROFILE:cfg.home}});
+  assert.equal(call('--enable').status,0);
+  fs.unlinkSync(path.join(src,'use-policy.cjs'));
+  assert.match(call('--enable').stderr,/policy-integrity/);
+  const p=call('--disable');assert.equal(p.status,0,p.stderr);
+  assert.equal(fs.readFileSync(file,'utf8'),'- id: keep-this\n');
+});
+test('停用中断后可凭完整的受管配置段恢复，拒绝修改指向无关目录的段落',t=>{
+  const cfg=example(t),v=setup({...cfg,approved:true});
+  const d=path.join(cfg.home,'.dsh','profiles','desktop'),f=path.join(d,'cordis.patch.yml');
+  const change=op=>require('./desktop-setup.cjs').manage(cfg.home,op);
+  fs.mkdirSync(d,{recursive:true});fs.writeFileSync(f,'- id: owned-by-user\n');
+  change('--enable');
+  const body=fs.readFileSync(f,'utf8'),marker=path.join(v.root,'ds-desktop','enabled');
+  fs.unlinkSync(marker);
+  const altered=body.replace('/ds-desktop/','/user-plugin/');
+  assert.notEqual(altered,body);
+  fs.writeFileSync(f,altered);
+  assert.throws(()=>change('--disable'),/profile-conflict/);
+  assert.equal(fs.readFileSync(f,'utf8'),altered);
+  fs.writeFileSync(f,body);
+  assert.equal(change('--disable').changed,true);
+  assert.equal(fs.readFileSync(f,'utf8'),'- id: owned-by-user\n');
+  assert.equal(change('--disable').changed,false);
 });
 test('不改写冲突或无法核实的桌面配置与安装文件，可无损还原空白配置',t=>{
   const cfg=example(t),v=setup({...cfg,approved:true}),d=path.join(cfg.home,'.dsh','profiles','desktop');

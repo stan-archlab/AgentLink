@@ -3,7 +3,7 @@ const {execFile} = require('node:child_process');
 const {promisify} = require('node:util');
 const path = require('node:path');
 const os = require('node:os');
-const policy = require('./use-policy.cjs');
+const policy = require('./routing.cjs').policy;
 
 // Antigravity 2.43.1's agentapi.bat runs this program with 'agentapi'.
 // Pass the entire prompt as a single argv item without interpreting it in cmd.

@@ -5,6 +5,191 @@ const assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
 const {openStore}=require('./store.cjs');
 const {tick}=require('./worker.cjs');
+// Use an isolated installation and the real command-line entry point.  No
+// real account, network requests or sidecar delivery are needed for planning.
+function localBalance(t){
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'agentlink-balance-'));
+  const config={root,project:root,codex:'11111111-1111-1111-1111-111111111111',ag:'22222222-2222-2222-2222-222222222222'};
+  const store=openStore(config);
+  t.after(()=>{store.close();fs.rmSync(root,{force:true,recursive:true});});
+  for(const file of ['use-policy','client','store','delivery','routing','assignment','receipt','discussion','x-news','project','monitor','quota'])
+    fs.copyFileSync(path.join(__dirname,file+'.cjs'),path.join(root,file+'.cjs'));
+  fs.writeFileSync(path.join(root,'pair.json'),JSON.stringify(config));
+  const run=(...args)=>JSON.parse(execFileSync(process.execPath,['--no-warnings',path.join(root,'client.cjs'),...args],
+    {cwd:root,windowsHide:true,stdio:'pipe',env:{...process.env,CODEX_THREAD_ID:config.codex}}));
+  const snapshot=({plan='pro',codex=[null,19],gemini=[80,80],enabled=true,at=Date.now()}={})=>{
+    const buckets=values=>Object.fromEntries(['5h','weekly'].flatMap((w,i)=>values[i]==null?[]:[[w,{fraction:values[i]/100,reset:null}]]));
+    store.meter.configure({autoDelegate:enabled});
+    store.meter.record({codex:{plan,at,codex:buckets(codex)},google:{at,gemini:buckets(gemini)}});
+  };
+  store.start();store.delivery(true);
+  return {run,snapshot,store,config};
+}
+test('Codex 周剩余低于 20% 才优先让反重力主做，恢复后回到常规分工',t=>{
+  const {snapshot,run}=localBalance(t);
+  run('configure',JSON.stringify({codexBelowPct:20,googleReservePct:20}));
+  for(const [pct,expected] of [[20,'standard'],[19.99,'prefer-antigravity'],[20.01,'standard']]){
+    snapshot({codex:[null,pct]});
+    const result=run('decide','deliver');
+    assert.equal(result.action,'deliver');
+    assert.equal(result.workload?.mode,expected,'week '+pct);
+    assert.equal(run('status').workload.mode,expected);
+  }
+  assert.equal(run('status').jobs.length,0);
+});
+test('独立设置 Codex 提醒和加大分工的触发点，正好 10% 只提醒',t=>{
+  const {snapshot,run,store}=localBalance(t);
+  snapshot({codex:[null,9]});
+  assert.equal(run('status').quota.policy.codexBelowPct,null);
+  const cfg=run('configure',JSON.stringify({codexNoticePct:10,codexBelowPct:10,googleReservePct:25}));
+  assert.equal(cfg.noticeWeek,10);
+  assert.equal(cfg.googleReservePct,25);
+  for(const [c,g,mode,level] of [[10.01,80,'standard','normal'],[10,80,'standard','notice'],
+    [9.99,80,'prefer-antigravity','notice'],[9.999,70,'prefer-antigravity','notice'],
+    [9,24.999,'standard','notice'],[9,25,'prefer-antigravity','notice'],[9,10,'local','notice'],
+    [1,80,'local','critical'],[0,90,'local','empty'],[null,90,'local','unknown'],[61,88,'standard','normal']]){
+    snapshot({plan:'promax',codex:[null,c],gemini:[g,80]});
+    const s=run('status');
+    assert.equal(s.quota.codex.level,level);
+    assert.equal(s.workload.mode,mode,JSON.stringify({c,g}));
+    const d=run('decide','deliver','code');
+    assert.equal(d.workload.mode,mode);
+    assert.equal(d.action,mode==='local'?'local':'deliver');
+  }
+  snapshot();store.meter.configure({codexBelowPct:null});
+  assert.equal(run('status').workload.mode,'standard');
+  assert.equal(run('status').jobs.length,0);
+});
+test('使用官方已用百分比计算小数阈值，相等时不触发额外分工',t=>{
+  const {run,store}=localBalance(t);
+  const {parseCodex}=require('./quota.cjs');
+  store.meter.configure({autoDelegate:true,codexBelowPct:10.1});
+  for(const [usedPercent,expected] of [[89.9,'standard'],[89.901,'prefer-antigravity']]){
+    const codex=parseCodex({rateLimits:{planType:'pro',primary:{windowDurationMins:10080,usedPercent}}});
+    const b={fraction:.7,reset:null};
+    store.meter.record({codex,google:{at:Date.now(),gemini:{'5h':b,weekly:b}}});
+    assert.equal(run('status').workload.mode,expected);
+  }
+});
+test('自定义分工阈值及双窗口交叉，独立验收矩阵',t=>{
+  const {snapshot,run}=localBalance(t);
+  run('configure',JSON.stringify({codexBelowPct:20,googleReservePct:20}));
+  const cases=[
+    {"name":"自主开关关闭回退本地","plan":"plus","codex":[15,60],"gemini":[80,80],"enabled":false,"expected":"local"},
+    {"name":"Plus五小时缺失回退本地","plan":"plus","codex":[null,60],"gemini":[50,50],"enabled":true,"expected":"local"},
+    {"name":"Google五小时缺失回退本地","plan":"pro","codex":[80,50],"gemini":[null,80],"enabled":true,"expected":"local"},
+    {"name":"Pro忽略五小时归零且周满二十走标准","plan":"pro","codex":[0,20],"gemini":[80,80],"enabled":true,"expected":"standard"},
+    {"name":"Pro本周缺失回退本地","plan":"pro","codex":[90,null],"gemini":[50,50],"enabled":true,"expected":"local"},
+    {"name":"Google本周缺失回退本地","plan":"plus","codex":[15,50],"gemini":[60,null],"enabled":true,"expected":"local"},
+    {"name":"Plus五小时恰百分之一回退本地","plan":"plus","codex":[1,80],"gemini":[90,90],"enabled":true,"expected":"local"},
+    {"name":"Plus五小时百分之二且Google均满二十优先反重力","plan":"plus","codex":[2,80],"gemini":[20,20],"enabled":true,"expected":"prefer-antigravity"},
+    {"name":"Pro本周恰百分之一回退本地","plan":"pro","codex":[90,1],"gemini":[90,90],"enabled":true,"expected":"local"},
+    {"name":"Google五小时恰百分之十回退本地","plan":"plus","codex":[15,50],"gemini":[10,80],"enabled":true,"expected":"local"},
+    {"name":"Google本周恰百分之十回退本地","plan":"pro","codex":[50,50],"gemini":[80,10],"enabled":true,"expected":"local"},
+    {"name":"Google五小时百分之十一不足二十走标准","plan":"plus","codex":[15,50],"gemini":[11,80],"enabled":true,"expected":"standard"},
+    {"name":"双方均触十九边界互相制约走标准","plan":"plus","codex":[19,60],"gemini":[80,19],"enabled":true,"expected":"standard"},
+    {"name":"Plus两项恰百分之二十走标准","plan":"plus","codex":[20,20],"gemini":[20,20],"enabled":true,"expected":"standard"},
+    {"name":"Plus本周十九且Google均满二十优先反重力","plan":"plus","codex":[80,19],"gemini":[20,25],"enabled":true,"expected":"prefer-antigravity"},
+    {"name":"Pro五小时缺失但本周十九优先反重力","plan":"pro","codex":[null,19],"gemini":[20,20],"enabled":true,"expected":"prefer-antigravity"}
+  ];
+  for(const item of cases){
+    snapshot(item);
+    const d=run('decide','deliver','doc');
+    assert.equal(d.workload.mode,item.expected,item.name);
+    assert.equal(d.action,item.expected==='local'?'local':'deliver',item.name);
+  }
+  assert.equal(run('status').jobs.length,0);
+});
+test('加大分工仅适用于已放行的原任务，不提升写权限，不把关闭的交付变成咨询',t=>{
+  const {snapshot,run,store,config}=localBalance(t);
+  store.meter.configure({codexBelowPct:10});
+  snapshot({codex:[null,8]});
+  for(const op of ['routine','sensitive','local-only','write']){
+    const r=run('decide',op);
+    assert.equal(r.action,'local');assert.equal(r.workload.mode,'local');
+  }
+  assert.equal(run('decide','review').action,'review');
+  assert.throws(()=>run('decide','deliver','shell'));
+  assert.throws(()=>run('decide','review','doc'));
+  store.delivery(false);
+  assert.deepEqual(run('status').workload.prefer,['offline-test']);
+  assert.equal(run('decide','deliver').workload.mode,'local');
+  assert.equal(run('decide','offline-test').action,'test');
+  store.delivery(true);
+  assert.deepEqual(run('status').workload.prefer,['deliver','offline-test']);
+  snapshot({at:Date.now()-91000,codex:[null,5]});
+  assert.equal(run('status').workload.reason,'refresh-quota');
+  snapshot({codex:[null,8]});
+  const key=store.status(config.codex).threadKey;
+  store.autoDeliver(config.codex,key,config.ag,{kind:'doc',brief:'写说明',criteria:'文字',sanitized:true});
+  assert.equal(run('status').workload.reason,'busy');
+  assert.equal(run('decide','deliver').action,'local');
+  assert.equal(run('status').jobs.length,1);
+});
+test('优先分工先核同类消耗，排除重叠和跨重置样本，限当前来源及交付类型',t=>{
+  const {snapshot,run,store,config}=localBalance(t);
+  store.meter.configure({codexBelowPct:10,googleReservePct:20});
+  snapshot({codex:[null,8],gemini:[28,80]});
+  const {DatabaseSync}=require('node:sqlite'),db=new DatabaseSync(path.join(config.root,'agentlink.sqlite'));
+  const project=require('./store.cjs').area(config.project).key;
+  const stamp=Date.now()-3600000,reset=stamp+7200000;
+  let k=0;
+  function add({cost=.1,overlap=0,source=config.codex,roll=false,kind='doc',action='deliver'}={}){
+    const id=(++k).toString(16).padStart(16,'0');
+    const sample=(at,fraction,epoch)=>JSON.stringify({at,gemini:{'5h':{fraction,reset:epoch},weekly:{fraction,reset}}});
+    db.prepare("INSERT INTO jobs(id,project,source,target,action,status,postState,pre,post,overlap,received,created) VALUES (?,?,?,?,?,'received','done',?,?,?,?,?)")
+      .run(id,project,source,config.ag,action,sample(stamp,.8,reset),sample(stamp+1000,.8-cost,roll?reset+1000:reset),overlap,stamp+1000,stamp);
+    if(action==='deliver')db.prepare('INSERT INTO deliveries(job,kind,epoch) VALUES(?,?,1)').run(id,kind);
+  }
+  const decide=kind=>run('decide','deliver',kind).workload;
+  try{
+    add({overlap:1});add({roll:true});add({kind:'code'});add({source:'33333333-3333-3333-3333-333333333333'});add();add({cost:.01});
+    assert.equal(decide('doc').mode,'prefer-antigravity');
+    assert.equal(decide('doc').samples,2);
+    add({cost:.02});
+    assert.equal(decide('doc').mode,'standard');
+    assert.equal(decide('doc').reason,'google-cost-reserve');
+    assert.deepEqual(decide('doc').limited,['5h']);
+    assert.equal(decide('test').samples,0);
+    assert.equal(run('decide','offline-test').workload.samples,0);
+    for(let i=0;i<3;i++){add({action:'test',cost:.1});add({kind:'test',cost:.01});}
+    assert.equal(decide('test').samples,3);
+    assert.equal(decide('test').mode,'prefer-antigravity');
+    assert.equal(run('decide','offline-test').workload.samples,3);
+    assert.equal(run('decide','offline-test').workload.reason,'google-cost-reserve');
+    snapshot({codex:[null,5],gemini:[88,28]});
+    assert.deepEqual(run('decide','offline-test').workload.limited,['weekly']);
+    snapshot({codex:[null,5],gemini:[85,85]});
+    assert.equal(decide('doc').mode,'prefer-antigravity');
+    assert.equal(decide('doc').samples,3);
+  }finally{db.close();}
+});
+test('加派经命令行标记，入队、取单与外发前重新核额度，正常单不受影响',t=>{
+  const {snapshot,run,store,config}=localBalance(t);
+  store.meter.configure({codexBelowPct:10});
+  const key=store.status(config.codex).threadKey;
+  const args=['auto-deliver',key,config.ag,JSON.stringify({kind:'doc',brief:'材料核对',criteria:'逐项对照',sanitized:true})];
+  const extra=()=>run(...args,'--extra');
+  snapshot({codex:[null,10]});
+  assert.throws(extra);
+  assert.throws(()=>run(...args,'--other'));
+  assert.equal(store.status(config.codex).jobs.length,0);
+  snapshot({codex:[null,9]});
+  const first=extra();
+  assert.equal(first.extraWork,true);
+  snapshot({codex:[null,11]});
+  assert.equal(store.claim(first.id),undefined);
+  assert.equal(store.read(config.codex,first.id).issue,'workload-changed');
+  snapshot({codex:[null,9]});
+  const second=extra(),claimed=store.claim(second.id);
+  assert.ok(claimed);
+  snapshot({codex:[null,9],gemini:[75,18]});
+  assert.equal(store.beforeSend(claimed),false);
+  assert.equal(store.read(config.codex,second.id).issue,'workload-changed');
+  const ordinary=run(...args);
+  assert.equal(ordinary.extraWork,false);
+  assert.equal(store.beforeSend(store.claim(ordinary.id)),true);
+});
 test('安装布局下从环境识别线程，命令行只取本线程结果，拒绝无效参数',async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'AgentLink 聊天 '));
   const config={root,project:root,codex:'11111111-1111-1111-1111-111111111111',ag:'22222222-2222-2222-2222-222222222222'};
