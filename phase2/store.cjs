@@ -156,7 +156,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     thread(source);expire();
     const jobs=all("SELECT * FROM jobs WHERE source=? AND project=? ORDER BY created DESC,rowid DESC LIMIT 8",source,here.key).map(display);
     const quota=m.view();
-    return {version:'4.4.0',online:online(),source,project:here.label,projectKey:here.box,delivery:drafts.settings(),
+    return {version:'4.4.1',online:online(),source,project:here.label,projectKey:here.box,delivery:drafts.settings(),
       ...routes.describe(source),jobs,quota,workload:planWork(source,quota)};
   }
   function projects(source){expire();return routes.list(source);}

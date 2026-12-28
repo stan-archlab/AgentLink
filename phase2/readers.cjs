@@ -56,16 +56,18 @@ async function readCodex(config,sources=[],includeUsage=true){
         }
       }catch{finish(null);}
     });
-    emit({id:1,method:'initialize',params:{clientInfo:{name:'agentlink_usage',title:'AgentLink usage',version:'4.4.0'}}});
+    emit({id:1,method:'initialize',params:{clientInfo:{name:'agentlink_usage',title:'AgentLink usage',version:'4.4.1'}}});
   }).catch(()=>null);
 }
 function readers(config){
   const source=officialReader(config.project);
   return async(sources=[])=>{
-    const issues={};
-    const [google,data]=await Promise.all([query(source,x=>{issues.google=x;}),readCodex(config,sources)]);
+    const issues={},start=performance.now();
+    let googleDurationMs;
+    const usage=query(source,x=>{issues.google=x;}).finally(()=>{googleDurationMs=Math.round(performance.now()-start);});
+    const [google,data]=await Promise.all([usage,readCodex(config,sources)]);
     if(data?.issue)issues.codex=data.issue;
-    return {google,codex:data?.codex??null,origins:data?.origins,issues};
+    return {google,googleDurationMs,codex:data?.codex??null,origins:data?.origins,issues};
   };
 }
 async function assertSource(config,source,onUsage){

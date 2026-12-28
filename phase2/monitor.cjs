@@ -1,7 +1,12 @@
 'use strict';
-const {policy,assess,codexView,pausePct,sampleTtl}=require('./quota.cjs');
+const {policy,assess,codexView,pausePct,sampleTtl,googleIssue}=require('./quota.cjs');
 const news=require('./x-news.cjs');
 const ranks=['normal','notice','low','critical','empty'];
+const duration=ms=>Number.isSafeInteger(ms)&&ms>=0&&ms<=3600000?ms:null;
+function lastFailure(event){
+  if(!Number.isSafeInteger(event?.at)||event.at<0)return null;
+  return {at:event.at,reason:googleIssue(event.reason),durationMs:duration(event.durationMs)};
+}
 // Missing, expired or out-of-order observations cannot lift a stop. Keep
 // only the last stop for each window, not account or conversation data.
 function advanceHold(previous,v){
@@ -93,7 +98,12 @@ function meter(db,now=Date.now,onPause=()=>{}){
     // actual observations and remain independent of these labels.
     function describe(v,key){
       const data=s[key];
-      if(!data)v.reading=s.issues?.[key]==='timeout'?'timeout':'unavailable';
+      if(key==='google'){
+        v.reason=!data&&r.checked!=null?googleIssue(s.issues?.google):null;
+        v.durationMs=duration(s.googleDurationMs);
+        v.lastFailure=lastFailure(s.lastGoogleFailure);
+      }
+      if(!data)v.reading=['timeout','cli-timeout','request-timeout'].includes(s.issues?.[key])?'timeout':'unavailable';
       else if(at-data.at>sampleTtl||v.missing.some(w=>data[v.group]?.[w]?.reset!=null&&data[v.group][w].reset<=at))v.reading='expired';
       else v.reading=v.missing.length||!Object.values(v.windows).some(b=>b.pct!==null)?'incomplete':'ok';
       return withHold(v,h[v.group]);
@@ -129,6 +139,7 @@ function meter(db,now=Date.now,onPause=()=>{}){
     try{
       const r=get(),opts=cfg(r),at=now();
       const previous=JSON.parse(r.payload)||{},h=holds(r,previous,opts,at);
+      let keepGoogle=onlyCodex;
       function accept(key){
         // A null reply clears the display cache, never the time at which
         // either group last hit its limit (including upgraded databases).
@@ -136,7 +147,11 @@ function meter(db,now=Date.now,onPause=()=>{}){
         const stamps=groups.flatMap(g=>Object.values(h[g]?.windows||{}).map(w=>w.at));
         const last=Math.max(-Infinity,...[h[key+'At'],previous[key]?.at,...stamps].filter(Number.isFinite));
         const s=snapshot[key];
-        if(!Number.isFinite(s?.at)||s.at>at||at-s.at>sampleTtl)return null;
+        if(!Number.isFinite(s?.at)||s.at>at)return null;
+        // A rejected older observation is not another failed command. Keep
+        // diagnostics even if the discarded observation is itself expired.
+        if(key==='google'&&s.at<=last)keepGoogle=true;
+        if(at-s.at>sampleTtl)return null;
         if(s.at<=last)return previous[key]??null;
         h[key+'At']=s.at;
         return s;
@@ -152,7 +167,13 @@ function meter(db,now=Date.now,onPause=()=>{}){
         hostToken=Math.max(hostToken,Math.min(pending,covered));
       }
       const issues={};
-      if(!google&&(onlyCodex?previous:snapshot).issues?.google==='timeout')issues.google='timeout';
+      const googleSource=keepGoogle?previous:snapshot;
+      const googleDurationMs=keepGoogle&&!google&&previous.google?null:duration(googleSource.googleDurationMs);
+      if(!google)issues.google=googleIssue(googleSource.issues?.google);
+      // One bounded, redacted event survives a successful read. A Codex-only
+      // read never renews the Google timestamp or overwrites this history.
+      const lastGoogleFailure=!keepGoogle&&!google?{at,reason:issues.google,durationMs:googleDurationMs}:
+        lastFailure(previous.lastGoogleFailure);
       if(!codex&&snapshot.issues?.codex==='timeout')issues.codex='timeout';
       const plan=codex?.plan&&codex.plan!=='unknown'?codex.plan:r.lastPlan;
       const planChange=plan&&r.lastPlan&&plan!==r.lastPlan?{from:r.lastPlan,to:plan,at}:null;
@@ -161,7 +182,7 @@ function meter(db,now=Date.now,onPause=()=>{}){
         db.exec("DELETE FROM alert_states WHERE bucket LIKE 'codex/%'");
       }
       db.prepare('UPDATE meter SET payload=?,checked=?,lastPlan=?,planChange=?,done=max(done,?) WHERE id=1')
-        .run(JSON.stringify({google,codex,issues}),onlyCodex?r.checked:at,plan,planChange?JSON.stringify(planChange):r.planChange,token);
+        .run(JSON.stringify({google,codex,issues,googleDurationMs,lastGoogleFailure}),onlyCodex?r.checked:at,plan,planChange?JSON.stringify(planChange):r.planChange,token);
       const other=opts.group==='gemini'?'3p':'gemini';
       const views=[codexView(codex,opts,at,plan),assess(google,opts,at),assess(google,{...opts,group:other},at)];
       for(const v of views){

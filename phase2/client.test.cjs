@@ -78,6 +78,71 @@ test('后台刷新期间，稍后发起的双端和主控查询复用同一次�
   assert.equal(reads,1);assert.equal(store.meter.codexPending(),0);
   assert.equal(store.status(config.codex).jobs.length,0);
 });
+test('查额完成但连接提前结束时 status 显示原因，仍留本地且没有补查和入队',async t=>{
+  const {store,run,snapshot}=localBalance(t);
+  snapshot({at:Date.now()-20000});
+  const token=store.meter.request();
+  let reads=0;
+  const api={quota:async()=>{
+    reads++;
+    return {google:null,googleDurationMs:12000,issues:{google:'network-eof',extra:'private'},
+      codex:{at:Date.now()-8000,plan:'pro',codex:{weekly:{fraction:.6}}}};
+  }};
+  await tick(store,api);await tick(store,api);
+  const status=run('status'),q=status.quota;
+  assert.equal(status.online,true);assert.equal(q.done,token);assert.equal(q.codex.windows.weekly.pct,60);
+  assert.equal(q.google.reason,'network-eof');assert.equal(q.google.reading,'unavailable');
+  assert.equal(q.google.checked,null);assert.equal(q.google.action,'check');
+  assert.deepEqual(q.google.lastFailure,{at:q.checked,atLocal:q.checkedLocal,reason:'network-eof',durationMs:12000});
+  assert.deepEqual(status.workload,{mode:'local',reason:'refresh-quota'});
+  assert.equal(status.jobs.length,0);assert.equal(reads,1);assert.equal(store.meter.wanted(),token);
+  assert.ok(!JSON.stringify(q).includes('private'));
+});
+test('状态码含空白、HTTP 原因和多层错误时，旧高额均不能清除暂停',t=>{
+  const {store,run,snapshot}=localBalance(t);
+  snapshot({at:Date.now()-10000,gemini:[1,80]});
+  const {usageResult}=require('./quota.cjs');
+  const usage={num_turns:0,command:{name:'usage',data:{groups:[{buckets:['5h','weekly'].map(window=>
+    ({id:'gemini-'+window,window,remaining_fraction:.98}))}]}}};
+  for(const [fields,reason] of [
+    [{status:'503 Service Unavailable'},'service-unavailable'],[{code:' SERVICE_UNAVAILABLE '},'service-unavailable'],
+    [{status:'HTTP/1.1 504 Gateway Timeout'},'request-timeout'],[{status:14,code:'UNAVAILABLE'},'service-unavailable'],
+    [{status:' ERROR '},'invalid-response'],[{code:'FAILED'},'invalid-response'],[{status:'failure '},'invalid-response']
+  ]){
+    for(const depth of [0,1,2]){
+      const raw=structuredClone(usage);
+      Object.assign([raw,raw.command,raw.command.data][depth],fields);
+      const result=usageResult(JSON.stringify(raw));
+      store.meter.record({google:result.sample,issues:{google:result.issue}});
+      const g=store.meter.view().google;
+      assert.equal(g.action,'block');assert.equal(g.paused,true);assert.equal(g.checked,null);assert.equal(g.reason,reason);
+    }
+  }
+  assert.equal(run('status').quota.google.paused,true);
+  const ok=usageResult(JSON.stringify({...usage,status:'success',code:200}));
+  store.meter.record({google:ok.sample});
+  assert.equal(run('status').quota.google.paused,false);
+});
+test('组或窗口自身报告错误时跳过其数字，独立的低额窗口仍会暂停',()=>{
+  const {parse,assess}=require('./quota.cjs');
+  for(const scope of ['group','bucket']){
+    const group={buckets:['5h','weekly'].map(window=>({id:'gemini-'+window,window,remaining_fraction:window==='5h'?.9:.01}))};
+    const target=scope==='group'?group:group.buckets[0];
+    target.error={code:503};
+    const result=assess(parse({num_turns:0,command:{name:'usage',data:{groups:[group]}}}));
+    assert.equal(result.windows['5h'].pct,null);
+    assert.equal(result.action,scope==='group'?'check':'block');
+  }
+});
+test('失效旧样本清空较新缓存时不沿用旧的成功耗时',t=>{
+  const {store}=localBalance(t);
+  const group={at:Date.now()-1000,gemini:{'5h':{fraction:.8},weekly:{fraction:.7}}};
+  store.meter.record({google:group,googleDurationMs:500});
+  store.meter.record({google:{...group,at:group.at-95000},googleDurationMs:100});
+  const g=store.meter.view().google;
+  assert.equal(g.reading,'unavailable');assert.equal(g.checked,null);
+  assert.equal(g.durationMs,null);assert.equal(g.lastFailure,null);
+});
 test('主控读数采集后才到的新查询，不能由先前样本完成',async t=>{
   let time=1800000000000;
   const {store}=localBalance(t,()=>time);
