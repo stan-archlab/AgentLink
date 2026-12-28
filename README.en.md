@@ -1,4 +1,4 @@
-# AgentLink 4.5.0
+# AgentLink 4.5.1
 
 [简体中文](README.md) · **English**
 
@@ -9,7 +9,7 @@
 
 Ask Codex to get a second opinion from Google Antigravity or DeepSeek Harness. Each Codex conversation gets its own pairing, even when two conversations share a project. You keep working in the original apps.
 
-**New in 4.5.0** — [Ask Antigravity to check the original evidence](#independent-review) before it sees your lead assistant’s hypothesis. Track who owns the work and who is reviewing it. Sharing source material starts off. The same package includes a [4.4.1 updater](#update) for Windows and the macOS preview. [Google quota diagnostics](#google-quota) remain available.
+**New in 4.5.1** — An on-time final draft from [independent review](#independent-review) keeps its own [local review deadline](#review-time). The shared Windows and macOS preview package [updates 4.5.0 and 4.4.1](#update). See [Google quota diagnostics](#google-quota) for quota issues.
 
 > “Ask Antigravity to review these two options once. Send only this sanitized summary.”
 >
@@ -29,9 +29,9 @@ Ask Codex to get a second opinion from Google Antigravity or DeepSeek Harness. E
 | Quota protection | Subscription windows | Wallet balances have no percentage cutoff |
 
 <a id="update"></a>
-## Update an existing 4.4.1 installation
+## Update an existing 4.5.0 or 4.4.1 installation
 
-This updater accepts an **unmodified public 4.4.1 installation from the official ZIP**. New users can skip to Install. Windows and the macOS preview share the commands below and require Node.js 24. Keep the original extracted folder, tools and Codex executable in place. Verify the new ZIP as described under Install and extract it into a separate permanent folder.
+This updater accepts an **unmodified public 4.5.0 or 4.4.1 installation from the official ZIP**. New users can skip to Install. Windows and the macOS preview share the commands below and require Node.js 24. Keep the original extracted folder, tools and Codex executable in place. Verify the new ZIP as described under Install and extract it into a separate permanent folder.
 
 1. Finish pending jobs, collect results and resolve outstanding reviews. Pause dispatch during the update. If you use Antigravity, switch off the existing AgentLink receiver in Automations and wait for it to stop. If you enabled the DeepSeek desktop plugin, run `node --no-warnings phase2/desktop-setup.cjs --disable` from the old folder. Wait for the plugin to unload and quit Harness.
 2. Run the preflight from the **new** folder to check the installed version, paths and busy state.
@@ -47,15 +47,15 @@ node --no-warnings phase2/update.cjs --apply --acknowledge-notice
 node --no-warnings phase2/update.cjs --check
 ```
 
-4. Once the status is `current`, reload the Codex skill and restore only the options you previously enabled. For the desktop plugin, follow the `--enable` instructions below from the new folder. If you use Antigravity, verify that `status` shows the 4.5.0 receiver online with the original pairing before dispatch. The updater backs up old program files in the local data folder. It preserves data, pairings and opt-ins. Each project still requires separate approval to share records.
+4. Once the status is `current`, reload the Codex skill and restore only the options you previously enabled. For the desktop plugin, follow the `--enable` instructions below from the new folder. If you use Antigravity, verify that `status` shows the 4.5.1 receiver online with the original pairing before dispatch. The updater backs up old program files in the local data folder. It preserves data, pairings and opt-ins. Each project still requires separate approval to share records.
 
-For `receiver-enabled`, `desktop-plugin` or `update-busy`, check the component or pending job first. After an interruption, keep integrations off and run the preflight again. If `recovering` is `true` and the status is `ready`, run the same update command to resume after backup verification. For `unrecognized-install`, `missing-original` or `recovery-changed`, retain the installation and backups and investigate the difference before proceeding. There is no force option. This flow has not been tested on a real Mac.
+For `receiver-enabled`, `desktop-plugin` or `update-busy`, check the component or pending job first. After an interruption, keep integrations off and run the preflight again. If `recovering` is `true` and the status is `ready`, run the same update command to resume after backup verification. For `unrecognized-install`, `missing-original` or `recovery-changed`, retain the installation and backups and investigate the difference before proceeding. There is no force option. This flow has not been tested on a real Mac. If you see `finish-previous-update`, finish the interrupted 4.5.0 update with its original package first.
 
 ## Install
 
 Use a fresh installation with Node.js 24, a signed-in [Codex](https://openai.com/codex/) and at least one configured target. Use a permanent local folder without symlinks. Keep your existing configuration if setup reports a conflict. This installer does not upgrade an older installation. Keep each release together.
 
-Download `AgentLink-4.5.0.zip` and `AgentLink-4.5.0.zip.sha256` from **Releases**. The automatic source archives on GitHub have different checksums. Verify the ZIP before extracting it. Run the setup commands from the extracted folder containing `phase2`.
+Download `AgentLink-4.5.1.zip` and `AgentLink-4.5.1.zip.sha256` from **Releases**. The automatic source archives on GitHub have different checksums. Verify the ZIP before extracting it. Run the setup commands from the extracted folder containing `phase2`.
 
 For [Antigravity](https://antigravity.google/download/), install the desktop app and the [official CLI](https://antigravity.google/docs/cli/reference/) and sign in. AgentLink verifies the exact supported `agy 1.6.4` builds for Google quota checks and CLI project access. Third-party executables are not bundled. Check that `tools.googleCli` says `verified`. If the file is missing or different, stop and check your installation.
 
@@ -66,7 +66,7 @@ For [Antigravity](https://antigravity.google/download/), install the desktop app
 In PowerShell, compare the hash below with the SHA-256 on the release page.
 
 ~~~powershell
-Get-FileHash -LiteralPath .\AgentLink-4.5.0.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\AgentLink-4.5.1.zip -Algorithm SHA256
 ~~~
 
 After extraction, place the verified Windows CLI at `work\agentlink-tools\agy.exe` inside the release directory if using Antigravity. For a Microsoft Store installation of Codex, run the following preflight.
@@ -95,7 +95,7 @@ The skill goes in `~/.codex/skills/agentlink`. Local state goes in `~/Documents/
 Verify the download in Terminal.
 
 ~~~sh
-shasum -a 256 -c AgentLink-4.5.0.zip.sha256
+shasum -a 256 -c AgentLink-4.5.1.zip.sha256
 ~~~
 
 Look for `OK`. For Google, the installer checks `work/agentlink-tools/agy` first, then `~/.local/bin/agy`. Both Apple silicon and Intel CLI builds have been checked. Only the Apple silicon Harness package layout has been inspected.
@@ -177,6 +177,16 @@ Suppose a lead assistant thinks a larger buffer will fix reordered jobs. Antigra
 5. Allow at least three rounds. Quotas, deadlines and tighter user caps still apply. The peer may select 8 pages per turn, up to 48 distinct pages and 4 keyword searches per study. Approve whole files and send selected pages. Each source file including `.inc` can be up to 4 MiB. Text `.patch` and `.diff` files are attempt records only. Standard GNU license links in recognized headers stay intact and are never fetched. Numeric JSON evidence is limited to 256 KiB with checked metrics, booleans and designated SHA-256 fields. Free text, duplicate keys and unapproved fields are rejected. Other documents have a 1 MiB limit. The full set is limited to 48 files and 12 MiB. Review every record for sensitive material.
 
 The [skill reference](phase2/SKILL.md#独立查证与纠偏) lists arguments and failure states in Chinese. This feature grants no project filesystem, command, deployment or automatic write permissions. Native applications retain their existing permissions.
+
+<a id="review-time"></a>
+### What if the final draft arrives just before the deadline?
+
+For a valid final draft received before research ends, review closes at the later of the original deadline and ten minutes after first receipt. A draft received at 14:09:50 for a 14:10 deadline can be checked and accepted before 14:19:50. An original 14:30 deadline stays at 14:30. Model and post-receipt quota checks count toward that time.
+
+- Check `reviewDeadline` and `reviewExpired` in `study-report` or `candidate`. The original job’s `fresh` flag only covers research. Wait for a received, staged draft with `postState=done`.
+- Opening, rereading or restarting never renews the deadline. The extra time covers local verification of that draft only. Late replies and existing 4.5.0 jobs get no extra time. At expiry, only rejection remains available under the original safeguards.
+- The desktop receiver allows up to 35 seconds to complete the model check after seeing a reply. `model-check-timeout` ends the study and releases its work item. Inspect the original job without resending it.
+- `study-check` verifies all approved files. For code, patch and test deliveries, check concurrent edits before integration and run regression tests afterward. Recording adoption then permits local changes to source files while rechecking other evidence, approvals, ownership and time.
 
 ## Quotas and privacy
 
