@@ -183,9 +183,11 @@ function ledger(sql,now,root){
     if(old.state!=='active')return false;
     return save(project,old,patch,'receipt');
   }
-  function assertLive(s){
+  function assertLive(s,at=now()){
     const row=get(s.project,s.work);
-    check(row.state==='active'&&row.expires>now()&&row.job===s.id,'work-closed');
+    check(row.state==='active'&&row.expires>at&&row.job===s.id&&row.agent==='antigravity'&&
+      row.owner===participant(s.project,s.target,'antigravity'),'work-closed');
+    if(s.state==='staged')check(row.stage==='awaiting-review'&&row.expires===(s.reviewDeadline??s.deadline),'work-closed');
   }
   function transfer(project,source,peer,input,job,deadline){
     const {id,rev}=input.takeover;

@@ -18,7 +18,7 @@ test('安装布局的命令行从目录授权走到自动选页、复议与核�
   const args=a=>['--no-warnings',path.join(dir,'client.cjs'),...a.map(x=>typeof x==='string'?x:'uri:'+encodeURIComponent(JSON.stringify(x)))];
   const run=(...a)=>JSON.parse(execFileSync(process.execPath,args(a),opts));
   const bin={fraction:.8,reset:null},quota=()=>({codex:{at:Date.now(),plan:'pro',codex:{weekly:bin}},google:{at:Date.now(),gemini:{weekly:bin,'5h':bin}}});
-  w.start();w.meter.configure({autoDelegate:true});w.delivery(true);w.meter.record(quota());
+  w.start();w.meter.configure({autoDelegate:true,timeoutMinutes:1});w.delivery(true);w.meter.record(quota());
   const status=run('status');
   assert.equal(run('scope').enabled,false);
   const docs=['requirement','acceptance','code','evidence','attempt'].map((kind,i)=>({kind,key:'item'+i,path:'item'+i+(kind==='code'?'.cjs':'.md')}));
@@ -53,9 +53,22 @@ test('安装布局的命令行从目录授权走到自动选页、复议与核�
   const report=run('study-report',j.id);assert.equal(report.head,result.id);
   assert.equal(run('study-wait',j.id).study.state,'staged');
   const d=run('candidate',result.id);
-  run('study-check','--reviewed',result.id,d.digest,{outcome:'agree',note:'已核对记录',refs});
-  run('resolve','--reviewed',result.id,d.digest,'adopted','content-reviewed');
-  assert.equal(run('study-report',j.id).state,'adopted');
+  assert.equal(d.reviewDeadline,result.received+600000);
+  assert.equal(report.reviewDeadline,d.reviewDeadline);
+  // Use a private test clock only in these short-lived client processes.
+  const clock=path.join(root,'review-clock.cjs');
+  fs.writeFileSync(clock,'Date.now=()=>'+(j.deadline+120000)+';');
+  const later=(...a)=>JSON.parse(execFileSync(process.execPath,['--require',clock,...args(a)],opts));
+  const waiting=later('study-wait',j.id);
+  assert.equal(waiting.fresh,false);
+  assert.equal(waiting.study.reviewExpired,false);
+  assert.equal(waiting.study.reviewDeadline,d.reviewDeadline);
+  assert.equal(later('status').coordination.currentStudy.reviewDeadline,d.reviewDeadline);
+  assert.equal(later('candidate',result.id).opened,d.opened);
+  later('study-check','--reviewed',result.id,d.digest,{outcome:'agree',note:'已核对记录',refs});
+  later('resolve','--reviewed',result.id,d.digest,'adopted','content-reviewed');
+  assert.equal(later('study-report',j.id).state,'adopted');
+  assert.equal(calls,4);
   assert.equal(run('scope-revoke','--approved',status.projectKey).enabled,false);
   assert.equal(run('work','done',{id:main.id,rev:main.rev}).state,'done');
   assert.equal(run('work','list').active.length,0);

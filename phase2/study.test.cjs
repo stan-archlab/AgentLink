@@ -20,7 +20,9 @@ function room(t,desktop=true){
   fs.mkdirSync(replies);fs.mkdirSync(project);
   const C=randomUUID(),A=randomUUID(),cfg={root,project,codex:C,ag:A,home:root};
   let at=Date.now();
-  const s=openStore(cfg,()=>at),w=openStore(cfg,()=>at);
+  const s=openStore(cfg,()=>at);
+  let w=openStore(cfg,()=>at);
+  const restart=()=>{w.close();w=openStore(cfg,()=>at);w.start();};
   t.after(()=>{s.close();w.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:4});});
   w.start();
   const bin=fraction=>({fraction,reset:at+9999999});
@@ -43,7 +45,7 @@ function room(t,desktop=true){
     at+=500;await step();return s.read(C,j.id);
   };
   const next=id=>s.studyNext(C,id);
-  return {s,w,cfg,root,transport,project,C,A,key,box,spec,start,grant,messages,step,reply,next,update,advance:n=>{at+=n;}};
+  return {s,get w(){return w;},restart,cfg,root,transport,project,C,A,key,box,spec,start,grant,messages,step,reply,next,update,advance:n=>{at+=n;}};
 }
 test('盲查由对方选原件，引用逐行核对，初判后才揭示假设，最后需主助手交叉验证',async t=>{
   const {s,C,project,key,box,A,start,step,reply,next,spec,messages,root}=room(t);
@@ -439,5 +441,401 @@ test('末轮取额失败时只隔离本次查证，不能提取、复核或登�
     assert.throws(()=>s.resolveDelivery(C,f.id,row.digest,'adopted','content-reviewed'));
     assert.equal(s.work(C,'list').active.length,0);
     assert.equal(s.workItems(C,1)[0].verdict,'unverified');
+  }
+});
+
+// Build a real three-turn study in an isolated database. Drive the final
+// receipt and its post-check independently with the store's injected clock.
+async function reviewFixture(t,overrides={},minutes=10){
+  const ctx=room(t);
+  const {s,w,C,start,step,reply,next,spec,advance,transport}=ctx;
+  s.meter.configure({timeoutMinutes:minutes});
+  const input={...spec,role:'primary',...overrides};
+  const first=start(input);await step();await reply(first,ask,input.kind);
+  const read=next(first.id);await step();await reply(read,blind,input.kind);
+  const head=next(read.id);await step();
+  const sent=w.waiting().find(j=>j.id===head.id);
+  assert.equal(sent?.status,'sent');
+  const at=value=>{
+    const current=transport.quota().google.at;
+    assert.ok(value>=current,'monotonic fixture');advance(value-current);
+  };
+  const receive=(value,body=verdict)=>{
+    at(value);
+    return w.receive(sent,'BEGIN '+head.id+' '+input.kind+'\n'+JSON.stringify(body)+'\nEND '+head.id);
+  };
+  const ready=(value,ok=true)=>{at(value);w.saveAfter(head.id,ok?transport.quota():{});};
+  const open=()=>s.candidate(C,head.id);
+  const check=(digest,outcome='agree')=>s.studyCheck(C,head.id,digest,{outcome,note:'核对需求及验收数据',refs});
+  const adopt=digest=>s.resolveDelivery(C,head.id,digest,'adopted',input.kind==='doc'?'content-reviewed':'tests-passed');
+  const reject=(digest,reason='incomplete')=>s.resolveDelivery(C,head.id,digest,'rejected',reason);
+  const report=()=>s.studyReport(C,first.id);
+  return {...ctx,first,head,at,receive,ready,open,check,adopt,reject,report,end:first.deadline};
+}
+test('独立复核：研究截止前一毫秒已交付，取稿后跨过研究截止仍可交叉核验和采纳',async t=>{
+  const v=await reviewFixture(t);
+  const {s,C,end,head}=v;
+  assert.equal(v.receive(end-1),1);v.ready(end-1);
+  const d=v.open();
+  assert.equal(d.state,'staged');
+  v.at(end+120000);
+  assert.equal(v.check(d.digest).checked,true);
+  v.at(end+165000);
+  assert.equal(v.adopt(d.digest).state,'adopted');
+  assert.equal(v.report().decision,'confirmed');
+  assert.equal(s.read(C,head.id).deadline,end);
+  assert.equal(s.work(C,'list').active.length,0);
+  assert.equal(v.messages.length,3);
+});
+// Times below use a 20-second unit. The synthetic research cut-off is
+// 100 and the fixed ten-minute review budget is 30 units.
+test('独立复核：临近截止交稿与长任务提前交稿，按收件锚点保留较晚的期限',async t=>{
+  for(const [arrival,post,checked,until] of [[95,98,124,125],[20,25,80,100]]){
+    const v=await reviewFixture(t,{},40);
+    const {s,C,head,end}=v,clock=i=>end+(i-100)*20000;
+    assert.equal(v.receive(clock(arrival)),1);v.ready(clock(post));
+    const d=v.open();
+    v.at(clock(checked));
+    const report=v.report();
+    assert.equal(report.deadline,end);
+    assert.equal(report.reviewDeadline,clock(until));
+    assert.equal(s.work(C,'list').active[0].expires,clock(until));
+    assert.equal(s.read(C,head.id).study.reviewDeadline,clock(until));
+    assert.equal(s.status(C).coordination.currentStudy.reviewDeadline,clock(until));
+    assert.equal(d.reviewDeadline,clock(until));
+    assert.equal(d.reviewExpired,false);
+    assert.equal(v.check(d.digest).reviewDeadline,clock(until));
+    assert.equal(v.adopt(d.digest).state,'adopted');
+  }
+});
+test('独立复核：校验拖延、重复取稿、重复回包和重新开库都不能续时，正好到期拒绝且允许登记退稿',async t=>{
+  for(const [post,at] of [[95,121],[118,125],[118,120]]){
+    const v=await reviewFixture(t);
+    const {s,C,head,cfg,end}=v,clock=i=>end+(i-100)*20000;
+    assert.equal(v.receive(clock(90)),1);
+    const lease=s.work(C,'list').active[0];
+    assert.equal(lease.stage,'awaiting-review');
+    assert.equal(lease.expires,clock(120));
+    v.at(clock(101));
+    assert.throws(()=>v.open(),/study-unverified/);
+    assert.throws(()=>v.check('0'.repeat(64)),/study-unverified/);
+    assert.equal(s.work(randomUUID(),'claim',{object:'ranking'}).error,'work-conflict');
+    assert.equal(s.work(randomUUID(),'review',{object:'ranking'}).ok,true);
+    v.ready(clock(Math.max(post,101)));
+    const d=v.open();
+    assert.throws(()=>v.adopt(d.digest),/study-check-required/);
+    assert.equal(v.receive(clock(119)),0);
+    v.ready(clock(119));
+    assert.equal(v.open().opened,d.opened);
+    assert.throws(()=>v.next(head.id),/study-closed/);
+    assert.equal(v.messages.length,3);
+    const restored=openStore(cfg,()=>clock(at));
+    try{
+      assert.throws(()=>restored.studyCheck(C,head.id,d.digest,{outcome:'agree',note:'核对记录',refs}),/work-closed/);
+      assert.equal(restored.studyReport(C,v.first.id).reviewExpired,true);
+      assert.equal(restored.candidate(C,head.id).reviewDeadline,clock(120));
+    }finally{restored.close();}
+    v.at(clock(at));
+    const newOwner=randomUUID(),replacement=s.work(newOwner,'claim',{object:'ranking'});
+    assert.equal(replacement.ok,true);
+    assert.throws(()=>v.check(d.digest),/work-closed/);
+    assert.throws(()=>v.reject(d.digest,'tests-passed'),/invalid-evidence/);
+    assert.equal(v.reject(d.digest).state,'rejected');
+    assert.equal(v.report().decision,'unresolved');
+    assert.ok(s.work(newOwner,'list').active.some(row=>row.id===replacement.id&&row.rev===replacement.rev));
+  }
+});
+test('独立复核：刚好踩到研究截止及过期后补交都没有复核时间，也不允许补发',async t=>{
+  for(const delta of [0,100000]){
+    const v=await reviewFixture(t);
+    v.at(v.end+delta);
+    if(delta)assert.equal(v.s.read(v.C,v.head.id).status,'expired');
+    assert.equal(v.receive(v.end+delta),0);
+    assert.equal(v.s.read(v.C,v.head.id).status,'expired');
+    assert.equal(v.report().state,'stopped');
+    assert.equal(v.report().reviewDeadline,undefined);
+    assert.equal(v.s.work(v.C,'list').active.length,0);
+    assert.throws(()=>v.next(v.head.id),/study-closed/);
+    assert.throws(()=>v.open(),/study-unverified|candidate-not-ready/);
+    assert.equal(v.messages.length,3);
+  }
+});
+test('独立复核：取得交付后变更授权、版本、采纳证据和未交叉验证均不能借用复核期',async t=>{
+  for(const mode of ['revoked','regrant','changed','auto','delivery','no-check','disagree','other','bad-digest']){
+    const v=await reviewFixture(t);
+    const {s,C,box,project,head,end}=v;
+    v.receive(end-100);v.ready(end-50);
+    v.at(end+1000);
+    assert.throws(()=>v.check('0'.repeat(64)),/candidate-unread/);
+    const d=v.open();
+    if(mode==='revoked')s.scopeRevoke(C,box,true);
+    if(mode==='regrant'){s.scopeRevoke(C,box,true);v.grant();}
+    if(mode==='changed')fs.writeFileSync(path.join(project,'intent.md'),'New rule.');
+    if(mode==='auto'){s.meter.configure({autoDelegate:false});s.meter.configure({autoDelegate:true});}
+    if(mode==='delivery'){s.delivery(false);s.delivery(true);}
+    if(mode==='other')assert.throws(()=>s.studyCheck(randomUUID(),head.id,d.digest,{outcome:'agree',note:'已复核',refs}),/unknown-job/);
+    if(mode==='bad-digest')assert.throws(()=>v.check('f'.repeat(64)),/candidate-unread|candidate-digest/);
+    if(mode==='disagree')assert.equal(v.check(d.digest,'disagree').checked,true);
+    if(['revoked','regrant','changed','auto','delivery'].includes(mode)){
+      assert.throws(()=>v.check(d.digest),/scope-revoked|scope-changed|source-changed|auto-revoked|delivery-revoked/,mode);
+    }
+    assert.throws(()=>v.adopt(d.digest),/study-check-required/);
+    assert.throws(()=>v.reject('0'.repeat(64)),/candidate-digest/);
+    assert.equal(v.reject(d.digest,'unsafe').state,'rejected');
+    assert.equal(v.report().decision,mode==='disagree'?'disputed':'unresolved');
+  }
+});
+
+test('独立复核：截止前一毫秒可交叉核对，正好到期或过期不能采纳，拒绝不能复用或代写',async t=>{
+  for(const offset of [0,1]){
+    const v=await reviewFixture(t,{kind:'patch'});
+    const {s,C,end,head,at}=v,until=end-200+600000;
+    v.receive(end-200);v.ready(end+200);
+    const d=v.open();
+    at(until-1);assert.equal(v.check(d.digest).reviewDeadline,until);
+    assert.throws(()=>v.check(d.digest),/study-closed/);
+    assert.throws(()=>s.resolveDelivery(randomUUID(),head.id,d.digest,'rejected','incomplete'),/unknown-job/);
+    at(until+offset);
+    assert.throws(()=>v.adopt(d.digest),/work-closed/);
+    assert.equal(v.open().reviewExpired,true);
+    assert.equal(v.open().state,'staged');
+    assert.throws(()=>v.reject('b'.repeat(64)),/candidate-digest/);
+    assert.equal(v.reject(d.digest).state,'rejected');
+    assert.throws(()=>v.reject(d.digest),/already-reviewed/);
+    assert.equal(v.report().state,'rejected');
+    assert.equal(s.work(C,'history',{id:v.report().work}).events.at(-1).state,'expired');
+  }
+});
+test('独立复核：缺少新期限的历史待审单仍按原截止，查看状态及取稿均不能补发时间',async t=>{
+  const v=await reviewFixture(t);
+  const {s,C,end,root,first,head}=v;
+  v.receive(end-1000);v.ready(end-500);
+  const work=v.report().work;
+  const db=new DatabaseSync(path.join(root,'agentlink.sqlite'));
+  try{
+    // Reproduce exactly the earlier schema's stored deadline fields in this fixture.
+    db.prepare("UPDATE studies SET data=json_remove(data,'$.reviewDeadline') WHERE id=?").run(first.id);
+    db.prepare("UPDATE shared_work SET expires=?,data=json_set(data,'$.expires',?) WHERE id=?").run(end,end,work);
+  }finally{db.close();}
+  v.at(end);
+  assert.equal(v.report().reviewExpired,true);
+  assert.equal(s.status(C).coordination.currentStudy.reviewDeadline,end);
+  const d=v.open();
+  assert.equal(d.reviewExpired,true);
+  assert.equal(s.read(C,head.id).deadline,end);
+  assert.throws(()=>v.check(d.digest),/work-closed/);
+  assert.equal(s.work(randomUUID(),'claim',{object:'ranking'}).ok,true);
+  assert.equal(v.reject(d.digest).state,'rejected');
+});
+test('独立复核：已交叉核对的原件到采纳时仍检查授权、订阅暂停代际、版本及负责人',async t=>{
+  for(const mode of ['grant','file','delivery','auto','pause','owner','mismatch']){
+    const v=await reviewFixture(t);
+    const {s,C,end,project,root}=v;
+    v.receive(end-500);v.ready(end+1000);
+    const d=v.open();
+    v.check(d.digest);
+    if(mode==='grant')v.grant();
+    if(mode==='file')fs.writeFileSync(path.join(project,'checks.md'),'Changed.');
+    if(mode==='delivery'){s.delivery(false);s.delivery(true);}
+    if(mode==='auto'){s.meter.configure({autoDelegate:false});s.meter.configure({autoDelegate:true});}
+    if(mode==='pause'){v.update(.01);v.update(.9);}
+    if(mode==='owner'||mode==='mismatch'){
+      const work=v.report().work;
+      const db=new DatabaseSync(path.join(root,'agentlink.sqlite'));
+      try{
+        if(mode==='owner')db.prepare("UPDATE shared_work SET data=json_set(data,'$.owner','another') WHERE id=?").run(work);
+        else db.prepare("UPDATE shared_work SET expires=expires+1,data=json_set(data,'$.expires',expires+1) WHERE id=?").run(work);
+      }finally{db.close();}
+    }
+    assert.throws(()=>v.adopt(d.digest),/scope-revoked|scope-changed|source-changed|delivery-revoked|auto-revoked|antigravity-paused|work-closed/,mode);
+    assert.equal(v.open().state,'staged');
+    assert.equal(s.read(C,v.head.id).delivery.state,'staged');
+  }
+});
+test('独立复核：中间回复、协议失败和未交付的原始时限不变',async t=>{
+  const v=await reviewFixture(t);
+  const {s,C,end,head}=v;
+  assert.equal(v.report().reviewDeadline,undefined);
+  assert.equal(s.work(C,'list').active[0].expires,end);
+  assert.equal(v.receive(end-1,{...verdict,refs:[]}),0);
+  assert.equal(s.read(C,head.id).status,'invalid');
+  assert.equal(v.report().state,'stopped');
+  assert.equal(v.report().reviewDeadline,undefined);
+  assert.equal(s.work(C,'list').active.length,0);
+  assert.equal(v.receive(end+1),0);
+});
+
+// Inspect the committed transaction before any status/report call has a
+// chance to reconcile the project, as a separate maintenance process would.
+function storedReview(v,at){
+  const db=new DatabaseSync(path.join(v.root,'agentlink.sqlite'),{readOnly:true});
+  try{
+    const state=JSON.parse(db.prepare('SELECT data FROM studies WHERE id=?').get(v.first.id).data);
+    const draft=db.prepare('SELECT digest,content,verdict FROM deliveries WHERE job=?').get(v.head.id);
+    const job=db.prepare('SELECT status,received,postState FROM jobs WHERE id=?').get(v.head.id);
+    const work=db.prepare('SELECT state,expires FROM shared_work WHERE id=?').get(state.work);
+    return {state,draft,job,work,busy:require('./study.cjs').busy(db,at)};
+  }finally{db.close();}
+}
+test('独立复核：已取稿且取额完成，收发端关闭再启动不续时也不丢失待核验的单据',async t=>{
+  const v=await reviewFixture(t),end=v.end;
+  v.receive(end-10);v.ready(end-5);
+  const draft=v.open();
+  v.at(end+20000);v.restart();
+  const saved=storedReview(v,end+20000);
+  assert.equal(saved.busy,true);
+  assert.equal(saved.state.reviewDeadline,end-10+600000);
+  assert.equal(saved.job.postState,'done');
+  assert.equal(v.open().opened,draft.opened);
+  assert.equal(v.check(draft.digest).checked,true);
+  assert.equal(v.adopt(draft.digest).state,'adopted');
+  assert.equal(storedReview(v,end+20000).busy,false);
+  assert.equal(v.messages.length,3);
+});
+for(const reason of ['unknown','missed']){
+  test('独立复核：末轮校验 '+reason+' 在原事务内释放，不依赖再次查看原项目',async t=>{
+    const v=await reviewFixture(t),end=v.end;
+    v.receive(end-10);v.at(end+3000);
+    assert.equal(storedReview(v,end+3000).busy,true);
+    if(reason==='missed')v.restart();
+    else v.ready(end+3000,false);
+    const saved=storedReview(v,end+3000);
+    assert.equal(saved.job.postState,reason);
+    assert.equal(saved.busy,false);
+    assert.equal(saved.state.state,'stopped');
+    assert.equal(saved.state.issue,'study-unverified');
+    assert.equal(saved.state.reviewDeadline,undefined);
+    assert.equal(saved.state.final,undefined);
+    assert.equal(saved.work.state,'released');
+    assert.equal(saved.draft.verdict,'unverified');
+    assert.throws(v.open,/study-unverified/);
+    assert.throws(()=>v.check(saved.draft.digest),/study-closed|study-unverified/);
+    assert.throws(()=>v.adopt(saved.draft.digest));
+    assert.equal(v.s.work(randomUUID(),'claim',{object:'ranking'}).ok,true);
+    assert.equal(v.messages.length,3);
+  });
+}
+test('独立复核：回写历史失败须回滚整份末轮交付及工作期限，仅留下失败状态',async t=>{
+  const v=await reviewFixture(t),end=v.end;
+  const db=new DatabaseSync(path.join(v.root,'agentlink.sqlite'));
+  try{
+    db.exec("CREATE TRIGGER fail_review BEFORE INSERT ON work_history WHEN json_extract(NEW.data,'$.stage')='awaiting-review' "+
+      "BEGIN SELECT RAISE(ABORT,'synthetic write failure'); END");
+  }finally{db.close();}
+  assert.equal(v.receive(end-10),0);
+  const saved=storedReview(v,end+1);
+  assert.equal(saved.job.status,'invalid');
+  assert.equal(saved.job.received,null);
+  assert.equal(saved.draft.digest,null);
+  assert.equal(saved.draft.content,null);
+  assert.notEqual(saved.state.state,'staged');
+  assert.equal(saved.state.reviewDeadline,undefined);
+  assert.equal(saved.state.final,undefined);
+  assert.equal(saved.work.expires,end);
+  assert.equal(saved.busy,false);
+  assert.equal(v.receive(end-5),0);
+  assert.equal(v.report().state,'stopped');
+  assert.equal(v.messages.length,3);
+});
+
+test('独立复核：末轮任务未成功登记收件时，暂存内容及延长的工作时间也要回滚',async t=>{
+  const v=await reviewFixture(t),end=v.end;
+  const db=new DatabaseSync(path.join(v.root,'agentlink.sqlite'));
+  try{
+    db.exec("CREATE TRIGGER skip_receipt BEFORE UPDATE OF status ON jobs WHEN NEW.status='received' "+
+      "BEGIN SELECT RAISE(IGNORE); END");
+  }finally{db.close();}
+  assert.equal(v.receive(end-10),0);
+  const saved=storedReview(v,end+1);
+  assert.equal(saved.job.received,null);
+  assert.equal(saved.job.status,'invalid');
+  assert.equal(saved.draft.digest,null);
+  assert.equal(saved.state.reviewDeadline,undefined);
+  assert.equal(saved.work.expires,end);
+  assert.equal(saved.busy,false);
+  assert.equal(v.receive(end-5),0);
+  assert.equal(v.messages.length,3);
+});
+test('独立复核：跨期核验前所有代码类交付都须匹配原源码，核验后非源码版本仍受保护',async t=>{
+  for(const kind of ['code','test','patch']){
+    const v=await reviewFixture(t,{kind});
+    v.receive(v.end-100);v.ready(v.end+500);
+    const d=v.open(),file=path.join(v.project,'reduce.js'),original=fs.readFileSync(file);
+    fs.writeFileSync(file,'const reduce = xs => xs;');
+    assert.throws(()=>v.check(d.digest),/source-changed/);
+    fs.writeFileSync(file,original);
+    assert.equal(v.check(d.digest).checked,true);
+    fs.writeFileSync(file,'const reduce = xs => xs;');
+    fs.writeFileSync(path.join(v.project,'observation.md'),'Replaced result.');
+    assert.throws(()=>v.adopt(d.digest),/source-changed/);
+    assert.equal(v.reject(d.digest).state,'rejected');
+  }
+});
+
+test('原生回信在截止前出现，核对模型期间查看进度和并发领取都不能抢走末轮',async t=>{
+  const v=await reviewFixture(t),end=v.end,observed=end-1;
+  const j=v.w.waiting().find(j=>j.id===v.head.id);
+  const body='BEGIN '+j.id+' doc\n'+JSON.stringify(verdict)+'\nEND '+j.id;
+  v.at(observed);
+  const commit=v.w.reviewReceipt(j,body);
+  assert.equal(typeof commit,'function');
+  assert.equal(v.w.reviewReceipt(j,body),undefined);
+  v.at(end+12000);
+  assert.equal(v.report().state,'active');
+  assert.equal(v.report().reviewDeadline,undefined);
+  assert.equal(v.s.work(randomUUID(),'claim',{object:'ranking'}).error,'work-conflict');
+  assert.throws(v.open,/study-unverified|candidate-not-ready/);
+  assert.equal(commit(),1);
+  assert.equal(commit(),0);
+  v.ready(end+16000);
+  const d=v.open();
+  assert.equal(d.reviewDeadline,observed+600000);
+  assert.equal(v.s.read(v.C,j.id).deadline,end);
+  assert.equal(v.check(d.digest).checked,true);
+  assert.equal(v.adopt(d.digest).state,'adopted');
+  assert.equal(v.messages.length,3);
+});
+test('模型复查超时、路由禁用、取消和撤销不会成为新复核授权',async t=>{
+  for(const mode of ['timeout','restricted','revoked','cancelled']){
+    const v=await reviewFixture(t),end=v.end,observed=end-1;
+    const j=v.w.waiting().find(j=>j.id===v.head.id);
+    v.at(observed);
+    const commit=v.w.reviewReceipt(j,'BEGIN '+j.id+' doc\n'+JSON.stringify(verdict)+'\nEND '+j.id);
+    v.at(observed+(mode==='timeout'?35000:1000));
+    if(mode==='restricted')v.w.issue(j.id,require('./routing.cjs').policy.code);
+    if(mode==='revoked')v.s.scopeRevoke(v.C,v.box,true);
+    if(mode==='cancelled')v.s.studyStop(v.C,v.first.id);
+    assert.equal(commit(),0,mode);
+    assert.equal(v.report().reviewDeadline,undefined);
+    assert.throws(v.open,/study-unverified|candidate-not-ready/);
+    assert.equal(v.s.work(randomUUID(),'claim',{object:'ranking'}).ok,true,mode);
+    assert.equal(v.messages.length,3);
+  }
+});
+
+test('提早两分钟收件，模型检查达到时限即使尚未到研究截止也要释放且不重发',async t=>{
+  for(const mode of ['callback','status','report']){
+    const v=await reviewFixture(t),at=v.end-120000;
+    const j=v.w.waiting().find(row=>row.id===v.head.id);
+    const body='BEGIN '+j.id+' doc\n'+JSON.stringify(verdict)+'\nEND '+j.id;
+    v.at(at);
+    const commit=v.w.reviewReceipt(j,body);
+    assert.equal(v.w.receive(j,body),0);
+    v.at(at+34999);
+    assert.equal(v.report().state,'active');
+    v.at(at+35000);
+    if(mode==='callback')assert.equal(commit(),0);
+    if(mode==='status')v.s.status(v.C);
+    if(mode==='report')assert.equal(v.report().state,'stopped');
+    const row=storedReview(v,at+35000);
+    assert.equal(row.job.status,'invalid',mode);
+    assert.equal(row.state.state,'stopped',mode);
+    assert.equal(row.state.issue,'model-check-timeout',mode);
+    assert.equal(row.state.reviewDeadline,undefined);
+    assert.equal(row.work.state,'released');
+    assert.equal(row.draft.digest,null);
+    assert.equal(commit(),0);
+    assert.equal(v.s.work(randomUUID(),'claim',{object:'ranking'}).ok,true);
+    assert.equal(v.messages.length,3);
   }
 });

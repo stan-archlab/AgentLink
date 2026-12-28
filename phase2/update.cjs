@@ -1,13 +1,14 @@
 'use strict';
-// Local, offline update for the exact public 4.4.1 distribution only.
+// Offline update from unmodified public 4.4.1 and 4.5.0 distributions.
 // Keep the user's data, installed paths, original tools and opt-ins intact.
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {createHash,randomUUID}=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {check,realPath,policy}=require('./routing.cjs');
 const {files}=require('./setup.cjs');
-const old={"client":"9cxYa+s+047k9ve9pfEPH5A1eLgZgAcAKV2iWiPzG/8=","worker":"v3EOaLhpz1R5dg45AaO84TIYo66eJGntKXy2H5WjKhQ="};
-const current={"client":"q39b1gM8BfVHdKZu0IkWUHMt5BuGjmLuO+4/eMV5foE=","worker":"+ogm7fXQKrNfNQ75P6y0sfgsCAQEZU8hZqWglNJfEq8="};
+const legacy={"client":"9cxYa+s+047k9ve9pfEPH5A1eLgZgAcAKV2iWiPzG/8=","worker":"v3EOaLhpz1R5dg45AaO84TIYo66eJGntKXy2H5WjKhQ="};
+const old={"client":"q39b1gM8BfVHdKZu0IkWUHMt5BuGjmLuO+4/eMV5foE=","worker":"+ogm7fXQKrNfNQ75P6y0sfgsCAQEZU8hZqWglNJfEq8="};
+const current={"client":"CdR+0yCJ9sqNbQWrPIWnJc/wIHF4b8Z2qQL7S6TeMgQ=","worker":"YppHoi9pgOmbs3u22uLqjdb9BQSS+pUmwhn/b/FknIk="};
 const additions=new Set(['board.cjs','library.cjs','study.cjs']);
 const stat=f=>fs.lstatSync(f,{throwIfNoEntry:false});
 const same=(a,b)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
@@ -37,9 +38,10 @@ function inspect(){
   check(!stat(alternate),'skill-conflict');
   for(const d of [home,root,skill,client,...google?[worker]:[]])ordinary(d,true);
   const roles={client, ...google?{worker}:{}},plan=[],versions=new Set();
-  const pending=path.join(root,'update-4.5.0.pending');
+  check(!stat(path.join(root,'update-4.5.0.pending')),'finish-previous-update');
+  const pending=path.join(root,'update-4.5.1.pending');
   const recovery=stat(pending)?read(pending).toString('utf8'):null;
-  check(recovery===null||/^backup-4\.4\.1-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(recovery),'recovery-changed');
+  check(recovery===null||/^backup-4\.(?:4\.1|5\.0)-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(recovery),'recovery-changed');
   const backup=recovery&&path.join(root,recovery),images=[];
   if(backup)ordinary(backup,true);
   let config;
@@ -65,7 +67,7 @@ function inspect(){
       if(name==='use-policy.cjs')policy.verify(bytes);
       after.push([name,bytes]);
       const previous=stat(dst)?read(dst):null;
-      const initial=backup?(additions.has(name)?null:read(path.join(backup,role,name))):previous;
+      const initial=backup?(recovery.startsWith('backup-4.4.1-')&&additions.has(name)?null:read(path.join(backup,role,name))):previous;
       if(backup)check(previous?.equals(bytes)||(!initial?!previous:initial.equals(previous)),'recovery-changed');
       images.push({role,name,initial,bytes});
       if(initial)before.push([name,initial]);
@@ -74,11 +76,13 @@ function inspect(){
     }
     check(fingerprint(after)===current[role],'release-mismatch');
     const prior=fingerprint(before);
-    check(prior===old[role]||!backup&&prior===current[role],'unrecognized-install');
-    versions.add(prior===old[role]?'4.4.1':'4.5.0');
+    check(prior===legacy[role]||prior===old[role]||!backup&&prior===current[role],'unrecognized-install');
+    versions.add(prior===legacy[role]?'4.4.1':prior===old[role]?'4.5.0':'4.5.1');
   }
   check(versions.size===1,'unrecognized-install');
-  const manifest=JSON.stringify({from:'4.4.1',to:'4.5.0',google,entries:images.map(({role,name,initial,bytes})=>({
+  const [from]=versions;
+  if(backup)check(recovery.startsWith('backup-'+from+'-'),'recovery-changed');
+  const manifest=JSON.stringify({from,to:'4.5.1',google,entries:images.map(({role,name,initial,bytes})=>({
     role,name,old:initial?hash(initial).toString('base64'):null,next:hash(bytes).toString('base64')}))});
   if(backup)check(read(path.join(backup,'update-plan.json')).toString('utf8')===manifest,'recovery-changed');
   if(plan.length||backup){
@@ -92,7 +96,7 @@ function inspect(){
     const patch=path.join(home,'.dsh','profiles','desktop','cordis.patch.yml');
     if(stat(patch))check(!read(patch).includes('# AgentLink desktop begin v1'),'desktop-plugin');
   }
-  return {root,google,plan,from:[...versions][0],pending,backup,images,manifest};
+  return {root,google,plan,from,pending,backup,images,manifest};
 }
 function idle(root,apply,handles){
   for(const file of ['maintenance-lock.sqlite','worker-lock.sqlite','ds-pair-lock.sqlite','agentlink.sqlite','partners.sqlite']){
@@ -111,9 +115,23 @@ function idle(root,apply,handles){
       db.prepare('SELECT 1 FROM '+name+' WHERE '+where+' LIMIT 1').get();
     const live=' AND (deadline IS NULL OR deadline>'+Date.now()+')';
     if(file==='partners.sqlite')check(!found('ds_jobs',"status='running'"+live),'update-busy');
-    else check(!found('jobs',"(status IN ('pending','held','sending','sent') OR notify='sending' OR postState='waiting')"+live)&&
-      !found('route_checks',"state IN ('pending','checking')"+live)&&!found('deliveries','digest IS NOT NULL AND verdict IS NULL')&&
-      !found('studies',"state IN ('active','ready','staged')"),'update-busy');
+    else{
+      const now=Date.now();
+      const has=table=>!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table);
+      const observing=has('jobs')&&db.prepare('PRAGMA table_info(jobs)').all().some(c=>c.name==='observed');
+      const checking=observing?" OR (status='sent' AND observed<deadline AND observed>"+(now-35000)+")":"";
+      check(!found('jobs',"((status IN ('pending','held','sending','sent') OR notify='sending' OR postState='waiting')"+live+")"+checking)&&
+        !found('route_checks',"state IN ('pending','checking')"+live),'update-busy');
+      // Ordinary unreviewed deliveries still block the update. Only a study
+      // provably past its own review time may be left for later rejection.
+      let outstanding='digest IS NOT NULL AND verdict IS NULL';
+      if(has('studies')){
+        const until="CASE WHEN state='staged' THEN coalesce(json_extract(data,'$.reviewDeadline'),json_extract(data,'$.deadline')) ELSE json_extract(data,'$.deadline') END";
+        check(!found('studies',"state IN ('active','ready','staged') AND (typeof("+until+")<>'integer' OR "+until+">"+now+")"),'update-busy');
+        outstanding+=" AND NOT EXISTS (SELECT 1 FROM studies s WHERE s.head=deliveries.job AND s.state='staged')";
+      }
+      check(!found('deliveries',outstanding),'update-busy');
+    }
   }
 }
 function unchanged(file,previous){
@@ -131,7 +149,7 @@ function replace(file,bytes,previous){
 }
 function install(snapshot){
   const {plan,root}=snapshot;
-  const folder=snapshot.backup||path.join(root,'backup-4.4.1-'+randomUUID());
+  const folder=snapshot.backup||path.join(root,'backup-'+snapshot.from+'-'+randomUUID());
   if(!snapshot.backup)fs.mkdirSync(folder,{mode:0o700});
   if(!snapshot.backup)for(const role of new Set(snapshot.images.map(r=>r.role)))fs.mkdirSync(path.join(folder,role),{mode:0o700});
   const written=[];
@@ -186,7 +204,7 @@ function main(args){
         install(fresh);
       }
     }
-    console.log(JSON.stringify({from:s.from,to:'4.5.0',status:(s.plan.length||s.backup)?(apply?'updated':'ready'):'current',
+    console.log(JSON.stringify({from:s.from,to:'4.5.1',status:(s.plan.length||s.backup)?(apply?'updated':'ready'):'current',
       antigravity:s.google,recovering:!!s.backup,files:s.plan.length}));
   }catch(e){
     const code=[5,6].includes(e.errcode)?'update-busy':/^[a-zA-Z0-9_-]{1,55}$/.test(e.code||'')?e.code:'update-failed';

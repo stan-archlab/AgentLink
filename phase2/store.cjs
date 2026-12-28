@@ -6,6 +6,7 @@ const {meter}=require('./monitor.cjs');
 const discussion=require('./discussion.cjs');
 const delivery=require('./delivery.cjs');
 const study=require('./study.cjs');
+const modelCheckMs=35000;
 const {estimate,delta,sampleTtl}=require('./quota.cjs');
 const {inbox,readReply}=require('./receipt.cjs');
 const {migrate,routing,uuid,check,active,realPath}=require('./routing.cjs');
@@ -104,7 +105,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     });
   }
   const rounds=discussion.discussionStore(sql,here,now,m,owned,checkBudget);
-  const research=study.studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned});
+  const research=study.studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned,modelCheckMs});
   const cols='id,source,target,status,created,deadline,notify,sent,received,issue,kind,chain,prior,action,postState,supersededBy,channel';
   // Called in the same transaction as the balance update. Close every
   // unsent reservation, preserving receipts for work already dispatched.
@@ -130,10 +131,11 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     // Before the first external call we can release the reservation. After that
     // even a timeout could mean a real chat exists, so never auto-create again.
     for(const row of all("SELECT id FROM jobs WHERE action IN ('new','bind') AND status IN ('pending','held') AND (deadline<=? OR (status='pending' AND created<=?))",t,t-45000))routes.releaseUnsent(row.id);
+    research.expireChecks(t);
     // Only a reply actually observed before deadline may finish its model
     // check afterwards. This does not extend execution or notification rights.
     change("UPDATE jobs SET status='expired',question=NULL WHERE (deadline<=? AND status IN "+active+
-      " AND (observed IS NULL OR observed<=?)) OR (status='pending' AND created<=?)",t,t-35000,t-45000);
+      " AND (observed IS NULL OR observed<=?)) OR (status='pending' AND created<=?)",t,t-modelCheckMs,t-45000);
     change("UPDATE jobs SET notify='suppressed' WHERE notify='sending' AND deadline<=?",t);
     change("UPDATE jobs SET postState='missed' WHERE directOwner=1 AND postState='waiting' AND deadline<=?",t);
     routes.expireReservations();
@@ -153,7 +155,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   function online(){
     if(maintenance())return false;
-    const seen=q('SELECT seen FROM pulse WHERE k=450')?.seen;
+    const seen=q('SELECT seen FROM pulse WHERE k=451')?.seen;
     const legacy=q('SELECT seen FROM pulse WHERE k=1')?.seen;
     return seen!==undefined && now()>=seen && now()-seen<45000 && (legacy===undefined||now()-legacy>=15000);
   }
@@ -188,8 +190,8 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     const auth=catalog.scope(source);
     const coordination={scope:auth.enabled?{enabled:true,digest:auth.digest,files:auth.files.length,desktop:auth.desktop}:{enabled:false},
       active:q("SELECT count(*) AS n FROM shared_work WHERE project=? AND state='active' AND expires>?",here.key,now()).n,
-      currentStudy:q("SELECT id,head,state FROM studies WHERE project=? AND source=? AND state IN ('active','ready','staged') ORDER BY rowid DESC LIMIT 1",here.key,source)??null};
-    return {version:'4.5.0',online:online(),source,project:here.label,projectKey:here.box,delivery:drafts.settings(),coordination,
+      currentStudy:research.current(here.key,source)};
+    return {version:'4.5.1',online:online(),source,project:here.label,projectKey:here.box,delivery:drafts.settings(),coordination,
       ...routes.describe(source),jobs,quota,workload:planWork(source,quota)};
   }
   function projects(source){expire();return routes.list(source);}
@@ -443,10 +445,16 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   function candidate(source,id){
     return transaction(()=>{
-      const job=boundDelivery(source,id);
-      if(research.view(job))check(job.postState==='done','study-unverified');
+      const job=boundDelivery(source,id),studyInfo=research.view(job);
+      if(studyInfo)check(job.postState==='done','study-unverified');
       const result=drafts.candidate(job);
-      if(research.view(job))result.artifact=JSON.parse(result.content).artifact;
+      if(studyInfo){
+        result.artifact=JSON.parse(result.content).artifact;
+        if(studyInfo.reviewDeadline!=null){
+          result.reviewDeadline=studyInfo.reviewDeadline;
+          result.reviewExpired=studyInfo.reviewExpired;
+        }
+      }
       return result;
     });
   }
@@ -637,7 +645,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     transaction(()=>{
       for(const row of all("SELECT id FROM jobs WHERE action IN ('new','bind') AND status IN ('pending','held')"))routes.releaseUnsent(row.id);
       change("UPDATE jobs SET status='cancelled',question=NULL,issue='worker-restarted',notify='suppressed' WHERE directOwner=0 AND status IN "+active);
-      change("UPDATE jobs SET postState='missed' WHERE directOwner=0 AND postState='waiting'");
+      for(const {id} of all("UPDATE jobs SET postState='missed' WHERE directOwner=0 AND postState='waiting' RETURNING id"))research.postFailed(id);
       change("UPDATE jobs SET notify='suppressed' WHERE notify='sending'");
       expire();pulse();
     });
@@ -645,12 +653,12 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   function close(){
     for(const channel of channels.values())channel.stop(Object.assign(Error('worker-closed'),{code:'worker-closed'}));
-    try{if(workerLock)change("DELETE FROM pulse WHERE k=450");}
+    try{if(workerLock)change("DELETE FROM pulse WHERE k=451");}
     finally{db.close();workerLock?.close();}
   }
   function pulse(){
-    const t=now(),last=q('SELECT seen FROM pulse WHERE k=450')?.seen;
-    if(last===undefined||t-last>=5000||last>t)change('INSERT OR REPLACE INTO pulse(k,seen) VALUES(450,?)',t);
+    const t=now(),last=q('SELECT seen FROM pulse WHERE k=451')?.seen;
+    if(last===undefined||t-last>=5000||last>t)change('INSERT OR REPLACE INTO pulse(k,seen) VALUES(451,?)',t);
   }
   function pending(){
     pulse();
@@ -806,23 +814,40 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   const postReady=()=>all("SELECT id,source FROM jobs WHERE directOwner=0 AND status='received' AND postState='waiting'");
   function reviewReceipt(j,body){
     const at=now();
-    if(!change("UPDATE jobs SET observed=? WHERE id=? AND source=? AND target=? AND status='sent' AND deadline>? AND observed IS NULL",at,j.id,j.source,j.target,at))return;
+    if(!transaction(()=>{
+      if(!change("UPDATE jobs SET observed=? WHERE id=? AND source=? AND project=? AND target=? AND action=? AND status='sent' AND deadline>? AND observed IS NULL",at,j.id,j.source,j.project,j.target,j.action,at))return false;
+      if(j.action==='deliver')research.observe(j,at);
+      return true;
+    }))return;
     // Validate terminal evidence while its one-use ticket is live. Commit
     // the verified numbers only after the model check and a final state check.
     const channel=channels.get(j.id);
     const proof=channel?.prepare?.(body.split(/\r?\n/,1)[0]);
     const terminal=channel?.prepare?{accept:()=>!!proof&&proof()}:channel;
-    return ()=>receive(j,body,at,terminal);
+    return ()=>commitReceipt(j,body,at,terminal);
   }
-  function receive(j,body,at=now(),terminal=channels.get(j.id)){
+  function receive(j,body){return commitReceipt(j,body,null,channels.get(j.id));}
+  function commitReceipt(j,body,observed,terminal){
     const received=transaction(()=>{
-      if(!q("SELECT 1 FROM jobs WHERE id=? AND source=? AND project=? AND target=? AND action=? AND status='sent' AND deadline>? AND (observed IS NULL OR (observed=? AND observed>?))",j.id,j.source,j.project,j.target,j.action,at,at,now()-35000))return 0;
+      const t=now(),at=observed??t;
+      if(observed!==null&&observed>t)return 0;
+      if(observed!==null&&t-observed>=modelCheckMs){
+        if(j.action==='deliver')research.expireChecks(t,j.id);
+        return 0;
+      }
+      if(!q("SELECT 1 FROM jobs WHERE id=? AND source=? AND project=? AND target=? AND action=? AND status='sent' AND deadline>? AND observed IS ?",j.id,j.source,j.project,j.target,j.action,at,observed))return 0;
       if(j.action==='deliver'){
         // Store candidates only in the local quarantine, never as a normal
         // response. Record the receipt and its digest in a single transaction.
+        // A failed history/ledger write must not leave a staged draft or
+        // extend its review deadline when recording the rejection.
+        db.exec('SAVEPOINT delivery_receipt');
         try{
-          if(research.accept(j,body)==='ordinary'&&!drafts.stage(j,body)){issue(j.id,'invalid-delivery');return 0;}
-        }catch(e){issue(j.id,study.known(e));return 0;}
+          if(research.accept(j,body,at)==='ordinary')check(drafts.stage(j,body),'invalid-delivery');
+        }catch(e){
+          db.exec('ROLLBACK TO delivery_receipt; RELEASE delivery_receipt');
+          issue(j.id,study.known(e));return 0;
+        }
         body=null;
       }
       if(j.action==='test'){
@@ -841,6 +866,13 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       const accepted=change("UPDATE jobs SET body=?,received=?,status='received',"+
         "notify=CASE notify WHEN 'requested' THEN 'sending' WHEN 'suppressed' THEN 'suppressed' ELSE 'off' END,postState='waiting' "+
         "WHERE id=? AND source=? AND target=? AND deadline>? AND status='sent'",body,at,j.id,j.source,j.target,at);
+      if(j.action==='deliver'){
+        if(!accepted){
+          db.exec('ROLLBACK TO delivery_receipt');
+          issue(j.id,'invalid-delivery');
+        }
+        db.exec('RELEASE delivery_receipt');
+      }
       if(accepted&&j.channel==='cli'&&j.action==='test'&&require('./assignment.cjs').view(sql,j)?.result?.outcome==='passed')projectsApi.promote(j);
       if(accepted&&['new','verify','bind'].includes(j.action)){
         routes.confirm(j);
@@ -853,7 +885,10 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   function saveAfter(id,snapshot){
     return transaction(()=>{
       const won=change("UPDATE jobs SET post=?,postState=? WHERE id=? AND status='received' AND postState='waiting'",JSON.stringify(snapshot.google||null),snapshot.google?'done':'unknown',id);
-      if(won)rounds.after(id);
+      if(won){
+        if(!snapshot.google)research.postFailed(id);
+        rounds.after(id);
+      }
       return !!won;
     });
   }

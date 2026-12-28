@@ -5,9 +5,20 @@ const {check}=require('./routing.cjs');
 const {participant,label,fields,safeNote}=require('./board.cjs');
 const {createHash}=require('node:crypto');
 const delivery=require('./delivery.cjs'),discussion=require('./discussion.cjs');
+// A timely final receipt reserves the work item for local review only.
+// Never extend a job, a page request, or a previously staged study on read.
+const reviewMs=10*60*1000;
 const sum=s=>createHash('sha256').update(s).digest('hex');
 const asJSON=s=>{try{return JSON.parse(s);}catch{check(false,'study-protocol');}};
 const known=e=>typeof e?.code==='string'&&/^[a-z-]{1,45}$/.test(e.code)?e.code:'study-invalid';
+// Shared by the local installation and reload checks. Do not interrupt
+// human verification just because the research phase itself has ended.
+function busy(db,at){
+  if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='studies'").get())return false;
+  return !!db.prepare("SELECT 1 FROM studies WHERE state IN ('active','ready','staged') AND "+
+    "CASE WHEN state='staged' THEN coalesce(json_extract(data,'$.reviewDeadline'),json_extract(data,'$.deadline')) "+
+    "ELSE json_extract(data,'$.deadline') END > ? LIMIT 1").get(at);
+}
 function schema(db){
   db.exec('CREATE TABLE IF NOT EXISTS studies(id TEXT PRIMARY KEY,project TEXT NOT NULL,source TEXT NOT NULL,head TEXT NOT NULL,state TEXT NOT NULL,data TEXT NOT NULL);'+
     'CREATE INDEX IF NOT EXISTS studies_by_project ON studies(project,state);'+
@@ -123,7 +134,7 @@ function samePayload(sent,fresh){
     return previous[k].every(r=>visible.has(JSON.stringify(r)));
   });
 }
-function studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned}){
+function studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned,modelCheckMs}){
   const {q,change,all,transaction}=sql;
   const get=id=>{const row=q('SELECT data FROM studies WHERE id=?',id);return row&&asJSON(row.data);};
   const turn=id=>q('SELECT * FROM study_turns WHERE job=?',id);
@@ -138,7 +149,7 @@ function studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned}){
   };
   const closed=s=>!['active','ready','staged'].includes(s.state);
   const routeVersion=project=>q('SELECT revision FROM project_places WHERE project=?',project)?.revision||0;
-  function authorized(s){
+  function permissions(s){
     const b=routes.binding(s.source,s.project);
     check(b?.state==='bound'&&b.box===s.box&&b.target===s.target&&b.channel===s.channel&&b.nativeId===s.nativeId&&routeVersion(s.project)===s.routeVersion,'wrong-thread');
     const grant=catalog.current(s.project);
@@ -150,8 +161,33 @@ function studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned}){
     check(v.google.group===s.group,'quota-group-changed');
     check(!v.codex.paused&&v.codex.pauseEpoch===s.codexEpoch,'codex-paused');
     check(!v.google.paused&&v.google.pauseEpoch===s.googleEpoch,'antigravity-paused');
-    check(s.deadline>now(),'study-expired');
-    ledger.assertLive(s);
+  }
+  function authorized(s,at){
+    permissions(s);
+    at??=now();
+    check(s.deadline>at,'study-expired');
+    ledger.assertLive(s,at);
+  }
+  // Old records keep their original limit. Inspection, opening a draft,
+  // successful verification and restarting must never create or renew a lease.
+  function reviewTime(s){
+    if(s.state!=='staged')return {};
+    const reviewDeadline=s.reviewDeadline??s.deadline;
+    return {reviewDeadline,reviewExpired:now()>=reviewDeadline};
+  }
+  function requireReview(s,j){
+    permissions(s);
+    const at=now(),until=s.reviewDeadline??s.deadline;
+    check(Number.isSafeInteger(j.received)&&j.received<j.deadline&&j.received<s.deadline&&
+      at>=j.received&&at<until,'work-closed');
+    ledger.assertLive(s,at);
+    return at;
+  }
+  function current(project,source){
+    const r=q("SELECT data FROM studies WHERE project=? AND source=? AND state IN ('active','ready','staged') ORDER BY rowid DESC LIMIT 1",project,source);
+    if(!r)return null;
+    const s=asJSON(r.data);
+    return {id:s.id,head:s.head,state:s.state,...reviewTime(s)};
   }
   function stop(s,reason){
     if(closed(s)||s.state==='staged')return;
@@ -159,22 +195,54 @@ function studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned}){
     change("UPDATE jobs SET status='blocked',issue=?,question=NULL,notify='suppressed' WHERE id=? AND status IN ('pending','held','sending')",reason,s.head);
     ledger.advance(s.project,s.work,s.id,{state:'released',result:'unknown'});
   }
+  function unverified(data){
+    const s=asJSON(data);
+    s.state='stopped';s.issue='study-unverified';delete s.final;delete s.reviewDeadline;save(s);
+    change("UPDATE deliveries SET verdict='unverified' WHERE job=? AND verdict IS NULL",s.head);
+    ledger.advance(s.project,s.work,s.id,{state:'released',result:'unknown'});
+  }
+  // Called in the transaction which marks this particular post-check failed.
+  // Other projects must not have to wait for the original client to reopen.
+  function postFailed(id){
+    const row=q("SELECT s.data FROM study_turns t JOIN studies s ON s.id=t.chain "+
+      "WHERE t.job=? AND s.head=t.job AND s.state='staged'",id);
+    if(row)unverified(row.data);
+  }
+  // Reserve the existing work item during the receiver's bounded route
+  // check. There is no candidate, page access or new review time yet.
+  function observe(j,at){
+    const s=find(j);
+    if(!s||s.head!==j.id||s.state!=='active'||s.phase!=='challenge'||s.deadline>=at+modelCheckMs)return;
+    try{authorized(s,at);}catch(e){stop(s,known(e));return;}
+    ledger.advance(s.project,s.work,s.id,{expires:at+modelCheckMs});
+  }
+  // Only the original observed receipt can finish this check. Expire even
+  // early replies if the checker stalls, without resending or releasing a
+  // newer assignment. All callers hold the store transaction.
+  function expireChecks(at,id){
+    const rows=all("SELECT s.data FROM jobs j JOIN studies s ON s.head=j.id "+
+      "WHERE j.status='sent' AND j.action='deliver' AND j.observed<=? AND s.state='active'"+
+      (id?" AND j.id=?":""),at-modelCheckMs,...(id?[id]:[]));
+    for(const {data} of rows){
+      const s=asJSON(data);
+      change("UPDATE jobs SET status='invalid',issue='model-check-timeout',question=NULL,notify='suppressed' WHERE id=?",s.head);
+      stop(s,'model-check-timeout');
+    }
+  }
   function reconcile(project){
     const failed=all("SELECT s.data FROM studies s JOIN jobs j ON j.id=s.head WHERE s.project=? AND s.state='staged' "+
       "AND (j.status<>'received' OR j.postState IN ('unknown','missed'))",project);
-    for(const {data}of failed){
-      const s=asJSON(data);
-      s.state='stopped';s.issue='study-unverified';delete s.final;save(s);
-      change("UPDATE deliveries SET verdict='unverified' WHERE job=? AND verdict IS NULL",s.head);
-      ledger.advance(project,s.work,s.id,{state:'released',result:'unknown'});
-    }
+    for(const {data}of failed)unverified(data);
     const rows=all("SELECT data FROM studies WHERE project=? AND state IN ('active','ready')",project);
     for(const {data}of rows){
-      const s=asJSON(data),j=q('SELECT status,issue,postState FROM jobs WHERE id=?',s.head);
+      const s=asJSON(data),j=q('SELECT status,issue,postState,observed FROM jobs WHERE id=?',s.head);
       if(!j||!['pending','sending','sent','received'].includes(j.status)||['unknown','missed'].includes(j.postState)){
         stop(s,j?.issue||'study-closed');continue;
       }
-      try{authorized(s);}catch(e){stop(s,known(e));}
+      const t=now(),observing=j.status==='sent'&&Number.isSafeInteger(j.observed);
+      if(observing&&t-j.observed>=modelCheckMs){expireChecks(t,s.head);continue;}
+      const checking=observing&&j.observed<=t&&s.state==='active'&&s.phase==='challenge';
+      try{authorized(s,checking?j.observed:t);}catch(e){stop(s,known(e));}
     }
     ledger.expire(project);
   }
@@ -245,10 +313,10 @@ function studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned}){
     }
     instructions({...j,study:data});return data;
   }
-  function accept(j,body){
+  function accept(j,body,receivedAt){
     const s=find(j);if(!s)return 'ordinary';
     check(s.head===j.id&&s.state==='active','study-stale');
-    authorized(s);
+    authorized(s,receivedAt);
     const {records}=catalog.open(s.project,s.digest,s.epoch);
     const content=delivery.parse(j,s.kind,body);
     check(content,'study-protocol');
@@ -269,8 +337,9 @@ function studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned}){
       s[final?'final':'initial']=analysis(data,records,s.seen,final,s.kind);
       if(final){
         check(drafts.stage(j,body),'invalid-delivery');
+        s.reviewDeadline=Math.max(s.deadline,receivedAt+reviewMs);
         s.state='staged';save(s);
-        ledger.advance(s.project,s.work,s.id,{stage:'awaiting-review'});
+        ledger.advance(s.project,s.work,s.id,{stage:'awaiting-review',expires:s.reviewDeadline});
         return 'final';
       }
     }
@@ -282,7 +351,7 @@ function studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned}){
     const s=find(j);
     if(!s)return;
     const t=turn(j.id);
-    return {id:s.id,head:s.head,work:s.work,phase:t.phase,seq:t.seq,state:s.state,issue:s.issue??null};
+    return {id:s.id,head:s.head,work:s.work,phase:t.phase,seq:t.seq,state:s.state,issue:s.issue??null,...reviewTime(s)};
   }
   function report(source,id){
     return transaction(()=>{
@@ -290,7 +359,7 @@ function studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned}){
       const s=find(j);check(s,'unknown-study');
       const {project,target,source:origin,box,nativeId,...details}=s;
       if(details.state==='staged'&&q('SELECT postState FROM jobs WHERE id=?',s.head)?.postState!=='done')delete details.final;
-      return {...details,rounds:history(s.id).map(r=>({...r,requested:asJSON(r.requested)})),untrusted:true};
+      return {...details,...reviewTime(s),rounds:history(s.id).map(r=>({...r,requested:asJSON(r.requested)})),untrusted:true};
     });
   }
   function verify(source,id,digest,input){
@@ -304,10 +373,9 @@ function studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned}){
       check(routes.binding(source)?.target===s.target,'wrong-thread');
       fields(input,['outcome','note','refs']);
       check(['agree','disagree','uncertain'].includes(input.outcome),'invalid-evidence');
-      ledger.assertLive(s);
-      s.counter={outcome:input.outcome,note:safeNote(input.note,500),refs:verifyRefs(input.refs,records),at:now(),
+      s.counter={outcome:input.outcome,note:safeNote(input.note,500),refs:verifyRefs(input.refs,records),at:requireReview(s,j),
         manifest:s.digest,epoch:s.epoch,candidate:digest};
-      save(s);return {id,checked:true,outcome:s.counter.outcome};
+      save(s);return {id,checked:true,outcome:s.counter.outcome,...reviewTime(s)};
     });
   }
   function resolve(j,verdict){
@@ -317,9 +385,9 @@ function studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned}){
       check(j.status==='received'&&j.postState==='done','study-unverified');
       check(s.counter?.outcome==='agree','study-check-required');
       check(s.counter.manifest===s.digest&&s.counter.epoch===s.epoch&&s.counter.candidate===q('SELECT digest FROM deliveries WHERE job=?',j.id)?.digest,'study-check-required');
-      ledger.assertLive(s);
       catalog.open(s.project,s.digest,s.epoch,['code','test','patch'].includes(s.kind));
-    }
+      requireReview(s,j);
+    }else ledger.expire(s.project);
     s.decision=s.counter?.outcome==='agree'?'confirmed':s.counter?.outcome==='disagree'?'disputed':'unresolved';
     s.state=verdict;save(s);
     ledger.advance(s.project,s.work,s.id,{state:'done',result:verdict});
@@ -332,6 +400,6 @@ function studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned}){
       stop(s,reason);return {id:s.id,state:s.state,issue:s.issue};
     });
   }
-  return {open,prior,link,checked,payload,accept,view,report,verify,resolve,abort,reconcile};
+  return {open,prior,link,checked,payload,observe,expireChecks,accept,view,report,verify,resolve,abort,postFailed,reconcile,current};
 }
-module.exports={schema,prepare,studies,instructions,known,samePayload};
+module.exports={schema,prepare,studies,instructions,known,samePayload,busy};
