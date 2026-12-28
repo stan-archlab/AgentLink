@@ -111,6 +111,53 @@ test('Mac 预检不写入，安装到用户技能与独立数据目录，拒绝�
       balance=.52;a.meter.request();await step();
       assert.equal(a.status(source).quota.codex.paused,false);
       assert.deepEqual(sent,[target]);
+      // Both sides use the installed files under a simulated Mac layout.
+      const b=a.status(source),sample=[
+        ['goal','requirement','规范.md','Keep equal entries.'],
+        ['check','acceptance','验收.md','Expect two entries.'],
+        ['logic','code','unit.inc','int count = 1;'],
+        ['attempt','attempt','choice.patch','--- a/unit.inc\n+++ b/unit.inc\n@@ -1 +1 @@\n-int count = 1;\n+int count = 2;'],
+        ['trial','evidence','sample.json',JSON.stringify({expected:2,actual:1,failed:1,sha256:'a'.repeat(64)})]
+      ];
+      const files=sample.map(([key,kind,file,text],i)=>{
+        fs.writeFileSync(path.join(repo,file),text);
+        return {key,kind,path:file,...(i===0?{origin:'ratified'}:{})};
+      });
+      const plan=a.scopePlan(source,{files,desktop:true});
+      assert.equal(a.scope(source).enabled,false);
+      assert.throws(()=>a.scopeAllow(source,b.projectKey,plan.digest,true),/records-not-confirmed/);
+      a.scopeAllow(source,b.projectKey,plan.digest,true,true);
+      assert.equal(a.scopeVerify(source).files.length,5);
+      a.meter.configure({autoDelegate:true});a.delivery(true);
+      const main=a.work(source,'claim',{object:'ties',stage:'testing',share:true});
+      assert.equal(a.work(source,'check',{object:'ties',role:'primary'}).ok,false);
+      const study=a.studyStart(source,b.threadKey,target,{role:'review',kind:'doc',object:'ties',digest:plan.digest,
+        purpose:'Review the count.',hypothesis:'Ties collapse.',sanitized:true});
+      const refs=sample.map(([key,,,text])=>({key,line:1,quote:text.split('\n')[0]}));
+      const first={refs,finding:'The count is one.',alternative:'Keep both items.'};
+      const messages=[];
+      api.sendAg=async(text,id)=>{assert.equal(id,target);messages.push(text);};
+      const give=async(row,answer)=>{
+        await step();reply(row.id,'BEGIN '+row.id+' doc\n'+JSON.stringify(answer)+'\nEND '+row.id);await step();
+      };
+      await give(study,{read:files.map(f=>f.key+':1')});
+      const read=a.studyNext(source,study.id);
+      await give(read,first);
+      const final=a.studyNext(source,read.id);
+      await give(final,{...first,verdict:'disagree',test:'Use two equal values.',artifact:'Retain duplicate values.'});
+      assert.equal(messages.length,3);
+      assert.equal(messages.some(m=>m.includes(home)||m.includes(repo)),false);
+      assert.ok(!messages[0].includes('int count')&&messages[0].includes(main.owner));
+      for(const [i,row]of [study,read,final].entries())assert.ok(messages[i].includes('agentlink-'+row.id+'.txt'));
+      assert.ok(messages[1].includes('int count')&&!messages[1].includes('Ties collapse.'));
+      assert.ok(messages[2].includes('Ties collapse.'));
+      const d=a.candidate(source,final.id);
+      a.studyCheck(source,final.id,d.digest,{outcome:'agree',note:'Two entries are required.',refs});
+      a.resolveDelivery(source,final.id,d.digest,'adopted','content-reviewed');
+      assert.equal(a.studyReport(source,study.id).decision,'confirmed');
+      a.work(source,'done',{id:main.id,rev:main.rev});
+      assert.equal(a.work(source,'list').active.length,0);
+      assert.equal(a.scopeRevoke(source,b.projectKey,true).enabled,false);
     }finally{a.close();worker.close();}
     assert.equal(ds.overlay().includes('agentlink-harness'),true);
   });

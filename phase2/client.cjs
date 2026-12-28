@@ -6,6 +6,8 @@ const active=new Set(['pending','sending','sent']);
 const fs=require('node:fs'), path=require('node:path');
 const arity={status:0,projects:0,'pair-plan':[1,2],alias:4,inspect:0,quota:0,'codex-quota':0,configure:1,location:[3,4],create:[2,3],bind:3,verify:3,
   delivery:1,'auto-deliver':[3,4],candidate:1,resolve:5,worklog:[0,1],
+  work:[0,1,2],scope:0,'scope-plan':1,'scope-allow':[3,4],'scope-revoke':2,'scope-verify':0,
+  'study-start':[3,4],'study-wait':1,'study-report':1,'study-stop':1,'study-check':4,
   wake:[1,2],'ds-status':0,'ds-projects':0,'ds-pair':[3,4],'ds-ask':[2,3],'ds-follow':[3,4],'ds-inspect':[1,2],'ds-present':[1],
   auto:[0,1],decide:[1,2],'auto-consult':2,'auto-test':[5,6],agenda:[1,2],consult:[2,3],review:2,probe:[2,3],finish:1,discussion:[0,1],report:[0,1],
   ask:1,send:1,follow:2,replace:2,approve:1,wait:1,read:1,collect:1,late:1,cancel:1,'test-plan':1,test:4,'cli-plan':[4,5],'cli-test':[7,8],'selfcheck-plan':0,selfcheck:3};
@@ -34,12 +36,13 @@ async function main(){
   const [op,...args]=process.argv.slice(2), [arg,second,third,fourth]=args;
   const source=process.env.CODEX_THREAD_ID;
   requireOk(Object.hasOwn(arity,op)&&[arity[op]].flat().includes(args.length),'invalid-arguments');
-  const stopping=op==='cancel'||(['auto','delivery'].includes(op)&&arg==='off')||(op==='wake'&&second==='off');
+  const stopping=['cancel','scope-revoke','study-stop'].includes(op)||(['auto','delivery'].includes(op)&&arg==='off')||(op==='wake'&&second==='off');
   if(!stopping)policy.host();
   const config=require('./pair.json');
   requireOk(path.isAbsolute(config.project),'invalid-install');
   const checkSource=async()=>{if(config.exe)await require('./readers.cjs').assertSource(config,source);};
-  if(['candidate','collect','late','discussion','report','review','finish','read'].includes(op))await checkSource();
+  if(!stopping&&(['candidate','collect','late','discussion','report','review','finish','read','work','scope'].includes(op)||
+    op.startsWith('study-')||op.startsWith('scope-')))await checkSource();
   const helper=(base=process.cwd(),options)=>require('./harness.cjs').link(config,base,source,options);
   if(op==='wake'){
     requireOk(second===undefined||['on','off','status'].includes(second),'invalid-arguments');
@@ -129,6 +132,51 @@ async function main(){
     }
     if(op==='status')return current;
     if(op==='projects')return store.projects(source);
+    const json=value=>{
+      try{return JSON.parse(decode(value));}catch{requireOk(false,'invalid-arguments');}
+    };
+    if(op==='work')return store.work(source,arg??'list',second===undefined?{}:json(second));
+    if(op==='scope')return store.scope(source);
+    if(op==='scope-plan')return store.scopePlan(source,json(arg));
+    if(op==='scope-allow'){
+      requireOk(fourth===undefined||fourth==='--confirmed-records','invalid-arguments');
+      return store.scopeAllow(source,second,third,arg==='--approved',fourth==='--confirmed-records');
+    }
+    if(op==='scope-revoke')return store.scopeRevoke(source,second,arg==='--approved');
+    if(op==='scope-verify')return store.scopeVerify(source);
+    if(op==='study-start'){
+      requireOk(fourth===undefined||fourth==='--extra','invalid-arguments');
+      return store.studyStart(source,arg,second,json(third),fourth==='--extra',await beforeAuto(arg,second));
+    }
+    if(op==='study-report')return store.studyReport(source,arg);
+    if(op==='study-stop')return store.studyStop(source,arg);
+    if(op==='study-check'){
+      requireOk(arg==='--reviewed','review-required');
+      return store.studyCheck(source,second,third,json(fourth));
+    }
+    if(op==='study-wait'){
+      // Continue only a verified, completed request. Concurrent waiters may
+      // observe the same receipt, but only one can consume that head.
+      const until=Date.now()+30000;
+      let info=store.studyReport(source,arg);
+      let row=store.read(source,info.head);
+      for(;;){
+        if(!row.online||Date.now()>=until)return report(row);
+        if(active.has(row.status)||row.postState==='waiting'){
+          await sleep(400);
+          row=store.read(source,row.id);
+          continue;
+        }
+        if(row.status!=='received'||row.postState!=='done'||row.study?.state!=='ready')return report(row);
+        if(row.study.head!==row.id){row=store.read(source,row.study.head);continue;}
+        const ticket=await beforeAuto(current.threadKey,row.target,row.id);
+        try{row=store.studyNext(source,row.id,ticket);}
+        catch(e){
+          if(e.code!=='study-stale')throw e;
+          info=store.studyReport(source,arg);row=store.read(source,info.head);
+        }
+      }
+    }
     if(op==='decide')return store.decide(source,arg,second);
     if(op==='worklog'){
       requireOk(arg===undefined||/^[1-9][0-9]{0,2}$/.test(arg),'invalid-hours');
@@ -294,6 +342,7 @@ main().then(r=>{
   console.log(JSON.stringify(r));
 }).catch(e=>{
   const code=/^[A-Za-z0-9_-]{1,50}$/.test(e.code||'')?e.code:'local-error';
-  console.error(JSON.stringify({error:code,message:code===policy.code?policy.message:undefined}));
+  const record=['scope-plan','scope-allow','scope-verify'].includes(process.argv[2])?e.recordKey:undefined;
+  console.error(JSON.stringify({error:code,record,message:code===policy.code?policy.message:undefined}));
   process.exitCode=1;
 });

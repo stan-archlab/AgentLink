@@ -5,6 +5,7 @@ const {DatabaseSync}=require('node:sqlite');
 const {meter}=require('./monitor.cjs');
 const discussion=require('./discussion.cjs');
 const delivery=require('./delivery.cjs');
+const study=require('./study.cjs');
 const {estimate,delta,sampleTtl}=require('./quota.cjs');
 const {inbox,readReply}=require('./receipt.cjs');
 const {migrate,routing,uuid,check,active,realPath}=require('./routing.cjs');
@@ -72,6 +73,9 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     migrate(sql,config,seed);
     discussion.schema(db);
     delivery.schema(db);
+    require('./board.cjs').schema(db);
+    require('./library.cjs').schema(db);
+    study.schema(db);
     require('./assignment.cjs').schema(db);
   });
   const m=meter(db,now,onPause);
@@ -79,7 +83,28 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   const routes=routing(sql,here,now,config.home);
   const projectsApi=require('./project.cjs').projectRoutes(sql,here,now,config.home,routes.proposed);
   const {thread}=routes;
+  const ledger=require('./board.cjs').ledger(sql,now,root);
+  const catalog=require('./library.cjs').library(sql,here,now,routes);
+  function work(source,op,input){
+    thread(source);
+    return transaction(()=>{
+      check(routes.binding(source)||!q("SELECT 1 FROM thread_routes WHERE source=? AND project<>?",source,here.key),'project-mismatch');
+      if(!['list','history','check','release','unshare'].includes(op))check(!m.view().codex.paused,'codex-paused');
+      expire();research.reconcile(here.key);
+      if(op==='check'){
+        const b=routes.binding(source);
+        check(b?.state==='bound','project-unbound');
+        const {fields,participant}=require('./board.cjs');
+        fields(input,['object','touch','role']);
+        check(['primary','review'].includes(input.role),'invalid-work');
+        return ledger.take(here.key,participant(here.key,b.target,'antigravity'),'antigravity',input.role,
+          {object:input.object,touch:input.touch},null,null,true);
+      }
+      return ledger.run(here.key,source,op,input);
+    });
+  }
   const rounds=discussion.discussionStore(sql,here,now,m,owned,checkBudget);
+  const research=study.studies(sql,here,now,{catalog,ledger,routes,m,drafts,rounds,owned});
   const cols='id,source,target,status,created,deadline,notify,sent,received,issue,kind,chain,prior,action,postState,supersededBy,channel';
   // Called in the same transaction as the balance update. Close every
   // unsent reservation, preserving receipts for work already dispatched.
@@ -128,7 +153,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   function online(){
     if(maintenance())return false;
-    const seen=q('SELECT seen FROM pulse WHERE k=44')?.seen;
+    const seen=q('SELECT seen FROM pulse WHERE k=450')?.seen;
     const legacy=q('SELECT seen FROM pulse WHERE k=1')?.seen;
     return seen!==undefined && now()>=seen && now()-seen<45000 && (legacy===undefined||now()-legacy>=15000);
   }
@@ -147,16 +172,24 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     info.autoReason=rounds.delegation(j.chain)?.reason??null;
     const brief=rounds.brief(j);if(brief)info.discussion=brief;
     if(j.action==='test')info.execution=require('./assignment.cjs').view(sql,j);
-    if(j.action==='deliver')info.delivery=drafts.view(j);
+    if(j.action==='deliver'){
+      info.delivery=drafts.view(j);
+      const item=research.view(j);if(item)info.study=item;
+    }
     if(j.status==='expired')info.late=!!lateBody(j);
     if(j.status==='sent'&&now()-j.sent>=60000)info.hint='check-permissions';
     return info;
   }
   function status(source){
     thread(source);expire();
+    transaction(()=>research.reconcile(here.key));
     const jobs=all("SELECT * FROM jobs WHERE source=? AND project=? ORDER BY created DESC,rowid DESC LIMIT 8",source,here.key).map(display);
     const quota=m.view();
-    return {version:'4.4.1',online:online(),source,project:here.label,projectKey:here.box,delivery:drafts.settings(),
+    const auth=catalog.scope(source);
+    const coordination={scope:auth.enabled?{enabled:true,digest:auth.digest,files:auth.files.length,desktop:auth.desktop}:{enabled:false},
+      active:q("SELECT count(*) AS n FROM shared_work WHERE project=? AND state='active' AND expires>?",here.key,now()).n,
+      currentStudy:q("SELECT id,head,state FROM studies WHERE project=? AND source=? AND state IN ('active','ready','staged') ORDER BY rowid DESC LIMIT 1",here.key,source)??null};
+    return {version:'4.5.0',online:online(),source,project:here.label,projectKey:here.box,delivery:drafts.settings(),coordination,
       ...routes.describe(source),jobs,quota,workload:planWork(source,quota)};
   }
   function projects(source){expire();return routes.list(source);}
@@ -226,11 +259,14 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   // A preference never grants an action. Use the same preflight for help
   // displayed in status, quota refreshes and individual intent decisions.
+  function reserved(project,source,ownId=''){
+    return !!q("SELECT 1 FROM studies WHERE project=? AND source=? AND state IN ('active','ready') AND head<>?",project,source,ownId);
+  }
   function holdFor(source,v,route,ownId=''){
     if(!v.policy.autoDelegate)return 'auto-disabled';
     if(route?.state!=='bound'||!uuid(route.target))return 'project-unbound';
     if(!online())return 'offline';
-    if(q('SELECT 1 FROM jobs WHERE project=? AND source=? AND id<>? AND status IN '+active,route.project,source,ownId))return 'busy';
+    if(reserved(route.project,source,ownId)||q('SELECT 1 FROM jobs WHERE project=? AND source=? AND id<>? AND status IN '+active,route.project,source,ownId))return 'busy';
     return discussion.autoQuota(v);
   }
   // Only account deltas, never prompts or answers. A test draft and an
@@ -318,7 +354,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
         if(job.status!=='received'||!auto||rounds.revoked(auto)||job.target!==r?.target)return null;
       }
       if(deliveryTarget!=null&&(!drafts.settings().effective||deliveryTarget!==r?.target))return null;
-      const hold=holdFor(source,v,r);
+      const hold=holdFor(source,v,r,prior);
       if(hold&&hold!=='refresh-quota')return null;
       const {google:g,codex:c}=v;
       if(!Number.isFinite(g.checked)||c.enabled.length&&!Number.isFinite(c.checked))return null;
@@ -380,16 +416,47 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     check(expectedKey===routes.describe(source).threadKey,'thread-approval-required');
     return insert(source,question,false,'deliver',{expectedKey,target,kind,autoReason:'deliver',extraWork,refresh});
   }
+  function studyStart(source,expectedKey,target,input,extraWork=false,refresh){
+    const spec=study.prepare(input);
+    check(expectedKey===routes.describe(source).threadKey,'thread-approval-required');
+    return insert(source,'独立查阅用户已授权的本项目资料。',false,'deliver',
+      {expectedKey,target,kind:spec.kind,autoReason:'deliver',extraWork,refresh,study:spec});
+  }
+  function studyNext(source,id,refresh){
+    try{
+      const j=owned(source,id);
+      const prior=research.prior(source,id);
+      return insert(source,'继续核对本次已批准的项目资料。',false,'deliver',
+        {expectedKey:routes.describe(source).threadKey,target:j.target,kind:prior.kind,autoReason:'deliver',
+          extraWork:prior.extra,refresh,studyPrior:id});
+    }catch(e){
+      if(!['study-stale','study-not-ready','study-closed','unknown-job','ERR_SQLITE_ERROR'].includes(e.code)){
+        try{research.abort(source,id,study.known(e));}catch{}
+      }
+      throw e;
+    }
+  }
   function boundDelivery(source,id){
     const j=owned(source,id),r=routes.binding(source);
     check(r?.state==='bound'&&r.target===j.target&&r.box===j.box&&r.channel===j.channel,'wrong-thread');
     return j;
   }
   function candidate(source,id){
-    return transaction(()=>drafts.candidate(boundDelivery(source,id)));
+    return transaction(()=>{
+      const job=boundDelivery(source,id);
+      if(research.view(job))check(job.postState==='done','study-unverified');
+      const result=drafts.candidate(job);
+      if(research.view(job))result.artifact=JSON.parse(result.content).artifact;
+      return result;
+    });
   }
   function resolveDelivery(source,id,hash,verdict,evidence){
-    return transaction(()=>drafts.resolve(boundDelivery(source,id),hash,verdict,evidence));
+    return transaction(()=>{
+      const j=boundDelivery(source,id);
+      const resolved=drafts.resolve(j,hash,verdict,evidence);
+      research.resolve(j,verdict);
+      return resolved;
+    });
   }
   function workItems(source,hours){
     thread(source);
@@ -403,7 +470,8 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       "CASE WHEN t.state='completed' AND json_valid(t.result) THEN json_extract(t.result,'$.outcome') END AS outcome "+
       "FROM jobs j JOIN delegations a ON a.chain=j.chain "+
       "LEFT JOIN deliveries d ON d.job=j.id LEFT JOIN test_runs t ON t.job=j.id "+
-      "WHERE j.project=? AND j.source=? AND j.created BETWEEN ? AND ?",
+      "WHERE j.project=? AND j.source=? AND j.created BETWEEN ? AND ? "+
+      "AND NOT EXISTS(SELECT 1 FROM studies s WHERE s.id=j.chain AND s.head<>j.id)",
       here.key,source,end-hours*3600000,end).map(row=>({...row}));
   }
   function autoConsult(source,expectedKey,input,refresh){
@@ -431,6 +499,8 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     return transaction(()=>{
       expire();
       requireAvailable();
+      research.reconcile(here.key);
+      check(!reserved(here.key,source,options.studyPrior),'busy');
       if(options.refresh)checkRefresh(source,options.refresh);
       const p=m.settings();
       let deadline=t+p.timeoutMinutes*60000,chain=id;
@@ -470,7 +540,11 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
           (action==='deliver'&&options.autoReason==='deliver'||action==='test'&&options.autoReason==='offline-test'||
             action==='ask'&&options.discuss&&['review','tradeoff','blocked'].includes(options.autoReason)),'auto-scope');
         check(p.autoDelegate,'auto-disabled');
-        change('INSERT INTO delegations VALUES(?,?,?)',chain,options.autoReason,m.generation());
+        if(options.studyPrior){
+          const session=research.link(id,source,options.studyPrior);
+          chain=session.id;deadline=Math.min(deadline,session.deadline);
+          check(chain!==id&&session.target===b.target,'wrong-thread');
+        }else change('INSERT INTO delegations VALUES(?,?,?)',chain,options.autoReason,m.generation());
       }
       const auto=rounds.delegation(chain);
       if(auto){
@@ -487,6 +561,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       }
       const inserted=change("INSERT OR IGNORE INTO jobs(id,source,target,status,created,deadline,question,notify,project,box,kind,chain,prior,action) VALUES (?,?,?,'pending',?,?,?,?,?,?,?,?,?,?)",id,source,b.target,t,deadline,text.trim(),asyncMode?'requested':'off',here.key,b.box,text.length<=400?'short':'long',chain,options.replace||options.follow||null,action);
       check(inserted,'busy');
+      if(options.study)research.open(id,b,options.study,deadline,!!options.extraWork);
       if(options.discuss)rounds.reserve(id,chain,options.discuss);
       if(action==='test'){
         check(b.target===options.plan.target,'wrong-thread');
@@ -570,12 +645,12 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   function close(){
     for(const channel of channels.values())channel.stop(Object.assign(Error('worker-closed'),{code:'worker-closed'}));
-    try{if(workerLock)change("DELETE FROM pulse WHERE k=44");}
+    try{if(workerLock)change("DELETE FROM pulse WHERE k=450");}
     finally{db.close();workerLock?.close();}
   }
   function pulse(){
-    const t=now(),last=q('SELECT seen FROM pulse WHERE k=44')?.seen;
-    if(last===undefined||t-last>=5000||last>t)change('INSERT OR REPLACE INTO pulse(k,seen) VALUES(44,?)',t);
+    const t=now(),last=q('SELECT seen FROM pulse WHERE k=450')?.seen;
+    if(last===undefined||t-last>=5000||last>t)change('INSERT OR REPLACE INTO pulse(k,seen) VALUES(450,?)',t);
   }
   function pending(){
     pulse();
@@ -658,6 +733,10 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
         change("UPDATE jobs SET status=?,issue=?,question=CASE WHEN ? THEN question ELSE NULL END WHERE id=?",hold?'held':'blocked',gate,hold?1:0,id);
         return;
       }
+      if(j.action==='deliver'){
+        try{const ctx=research.payload(j);if(ctx)j.study=ctx;}
+        catch(e){change("UPDATE jobs SET status='blocked',issue=?,question=NULL WHERE id=?",study.known(e),j.id);return;}
+      }
       const overlapping=change("UPDATE jobs SET overlap=1 WHERE status IN ('sending','sent') OR postState='waiting'");
       change("UPDATE jobs SET status='sending',question=NULL,pre=?,overlap=? WHERE id=?",JSON.stringify(m.current().google||null),overlapping?1:0,id);
       const task=j.action==='test'?require('./assignment.cjs').arm(sql,j):null;
@@ -681,7 +760,17 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
         !checkBudget(j,view.policy)?'budget':
         gate!=='allow'&&!(j.consent===gate&&['ask','check'].includes(gate))?gate:
         j.action==='ask'?rounds.preSend(j,view):null);
-      if(!reason)return true;
+      if(!reason){
+        if(j.action!=='deliver')return true;
+        try{
+          const fresh=research.payload(j);
+          check(study.samePayload(j.study,fresh),'study-stale');
+          return true;
+        }catch(e){
+          change("UPDATE jobs SET status='blocked',issue=? WHERE id=?",study.known(e),j.id);
+          return false;
+        }
+      }
       change("UPDATE jobs SET status='blocked',issue=? WHERE id=?",reason,j.id);
       routes.releaseUnsent(j.id,true);
       change("UPDATE test_runs SET state='blocked',issue=?,permit=NULL WHERE job=? AND state='dispatched'",reason,j.id);
@@ -731,7 +820,9 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
       if(j.action==='deliver'){
         // Store candidates only in the local quarantine, never as a normal
         // response. Record the receipt and its digest in a single transaction.
-        if(!drafts.stage(j,body)){issue(j.id,'invalid-delivery');return 0;}
+        try{
+          if(research.accept(j,body)==='ordinary'&&!drafts.stage(j,body)){issue(j.id,'invalid-delivery');return 0;}
+        }catch(e){issue(j.id,study.known(e));return 0;}
         body=null;
       }
       if(j.action==='test'){
@@ -796,8 +887,10 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   return {root,brain,meter:m,cliAlive,postReady,suppress,cliFail,recordTrace,projects,pairPlan:routes.pairPlan,setAlias:routes.setAlias,location:routes.location,checkNative:routes.checkNative,notSent:routes.notSent,serveTest,
     inspect,inspection:routes.inspection,nextCheck:routes.nextCheck,finishCheck:routes.finishCheck,
+    scope:catalog.scope,scopePlan:catalog.plan,scopeAllow:catalog.allow,scopeRevoke:catalog.revoke,scopeVerify:catalog.verify,
+    studyStart,studyNext,studyReport:research.report,studyCheck:research.verify,studyStop:(source,id)=>research.abort(source,id),
     agenda:(source,depth,limit)=>{thread(source);return discussion.plan(m.view(),depth,limit);},
-    decide,planWork,prepareRefresh,autoConsult,autoTest,autoDeliver,delivery:drafts.settings,candidate,resolveDelivery,workItems,
+    decide,planWork,prepareRefresh,autoConsult,autoTest,autoDeliver,delivery:drafts.settings,candidate,resolveDelivery,workItems,work,
     beforeSend,direct,consult,probe,reviewReceipt,review:rounds.review,finish:rounds.finish,discussion:(source,id)=>transaction(()=>{expire();thread(source);return rounds.report(source,id);}),
     status,read,submit,planTest,assignTest,cancel,collect,late,bind,createProject,verify,approve,start,pulse,pending,claim,sent,waiting,receive,saveAfter,estimates,canNotify,notified,issue,online,close};
 }

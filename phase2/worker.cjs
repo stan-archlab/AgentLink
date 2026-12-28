@@ -5,6 +5,19 @@ const {inbox,readReply}=require('./receipt.cjs');
 const {setTimeout:sleep}=require('node:timers/promises');
 const fs=require('node:fs');
 const policy=require('./routing.cjs').policy;
+function replyLocation(job,file){
+  if(!job.study)return file;
+  // Send just the expected leaf or a path below the fixed AgentLink root.
+  // The local receipt reader still validates the complete absolute path.
+  const path=require('node:path'),leaf=path.basename(file);
+  if(job.channel==='scratch'){
+    return '文件名 '+leaf+'。仅在原生会话已知的本会话 scratch 目录内创建。不得猜路径或写入项目目录。';
+  }
+  const folder=job.box==='legacy'?'replies':path.join('inboxes',job.box);
+  const root=process.platform==='darwin'?'Library/Application Support/AgentLink':'Documents/Codex/AgentLink';
+  return '仅限已知的当前用户主目录下的 '+root+'/'+folder.split(path.sep).join('/')+'/'+leaf+
+    '。主目录不明、位置不符或没有授权就停止，不查询环境、命令或其他文件。';
+}
 function prompt(job,file) {
   const handshake=['new','verify','bind'].includes(job.action);
   return [
@@ -15,7 +28,7 @@ function prompt(job,file) {
     job.channel==='scratch'
       ? '回信只用本会话自己的 scratch 草稿区，通过文件工具新建下面这一个 UTF-8 文本文件。路径中若有 <当前会话ID> 请替换成你自己本次会话的完整 UUID。若与本会话路径不符、权限不足或无法确认就说明原因并停止。不得用命令写回信、改用其他目录或改变任何授权。'
       : '回信请用文件工具只新建下列 UTF-8 纯文本文件。如需写入授权，按正常流程申请，仅需这个回信目录。',
-    file,
+    replyLocation(job,file),
     job.action==='test'
       ? '仅在回信文件内一次写入以下内容。第一行只写你的当前会话 UUID。第二行原样写终端输出的 RESULT 整行，下一行保留实测数字和简短结论。如无法执行或没有 RESULT，第二行改写 BLOCKED '+job.id+'，下一行简述原因并原样保留运行器安全错误代号。聊天只展示结论与实测数字，不要展示校验串、路径、命令、执行参数或私密内容。'
       : job.action==='deliver'

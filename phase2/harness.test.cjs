@@ -100,7 +100,7 @@ test('独立进程的客户端可以本地查开关，预览不依赖已登录�
   const {a,cfg,source}=setup(t);
   const run=(args,thread=source)=>JSON.parse(require('node:child_process').execFileSync(process.execPath,['--no-warnings',path.join(cfg.root,'client.cjs'),...args],
     {env:{...process.env,CODEX_THREAD_ID:thread},stdio:'pipe',encoding:'utf8',cwd:cfg.project,windowsHide:true}));
-  for(const n of ['use-policy','client','routing','assignment','project','quota','monitor','store','delivery','discussion','receipt','x-news','harness','harness-host'])
+  for(const n of ['use-policy','client','routing','assignment','project','quota','monitor','store','board','library','study','delivery','discussion','receipt','x-news','harness','harness-host'])
     fs.copyFileSync(path.join(__dirname,n+'.cjs'),path.join(cfg.root,n+'.cjs'));
   fs.writeFileSync(path.join(cfg.root,'pair.json'),JSON.stringify({...cfg,ag:randomUUID(),codex:randomUUID()}));
   assert.equal(run(['ds-status']).threadKey,a.status().threadKey);
