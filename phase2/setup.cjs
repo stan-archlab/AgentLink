@@ -5,7 +5,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {check}=require('./routing.cjs');
 const policy=require('./routing.cjs').policy;
 const mac=process.platform==='darwin'?require('./mac.cjs'):null;
-const shared=['mac.cjs','use-policy.cjs','store.cjs','delivery.cjs','routing.cjs','assignment.cjs','receipt.cjs','discussion.cjs','project.cjs',
+const shared=['mac.cjs','use-policy.cjs','store.cjs','board.cjs','library.cjs','study.cjs','delivery.cjs','routing.cjs','assignment.cjs','receipt.cjs','discussion.cjs','project.cjs',
   'quota.cjs','x-news.cjs','monitor.cjs','ag-cli.cjs','readers.cjs','worker.cjs','transport.cjs','alert.cjs'];
 const files={
   client:[...shared,'client.cjs','work-summary.cjs','standby.cjs','harness.cjs','harness-runtime.mjs','harness-host.cjs','harness-desktop.mjs'],

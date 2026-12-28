@@ -96,7 +96,7 @@ test('内置自检在取消后不接纳结果，工作区复用须另走项目�
 
 test('自检使用真实 CLI 的独立入口，禁止用户给出任意脚本、选项和额外参数',async t=>{
   const f=setup(t);
-  for(const name of ['use-policy','client','store','delivery','discussion','x-news','project','monitor','quota','receipt','assignment','routing'])fs.copyFileSync(path.join(__dirname,name+'.cjs'),path.join(f.root,name+'.cjs'));
+  for(const name of ['use-policy','client','store','board','library','study','delivery','discussion','x-news','project','monitor','quota','receipt','assignment','routing'])fs.copyFileSync(path.join(__dirname,name+'.cjs'),path.join(f.root,name+'.cjs'));
   fs.writeFileSync(path.join(f.root,'pair.json'),JSON.stringify(f.cfg));
   const cli=async(...args)=>{
     const {stdout}=await require('node:util').promisify(execFile)(process.execPath,['--no-warnings',path.join(f.root,'client.cjs'),...args],{cwd:f.project,windowsHide:true,timeout:6000,env:{...process.env,CODEX_THREAD_ID:source}});

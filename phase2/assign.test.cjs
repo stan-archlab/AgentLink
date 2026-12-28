@@ -153,7 +153,7 @@ test('测试也经过额度拦截，确认额度不等于可以改动待测文�
 });
 test('命令行预览与一次派发按原线程匹配，禁止原始 shell 参数和派发后修改文件列表',async t=>{
   const f=fixture(t);
-  for(const file of ['use-policy','client','store','delivery','routing','assignment','receipt','discussion','x-news','project','monitor','quota'])fs.copyFileSync(path.join(__dirname,file+'.cjs'),path.join(f.root,file+'.cjs'));
+  for(const file of ['use-policy','client','store','board','library','study','delivery','routing','assignment','receipt','discussion','x-news','project','monitor','quota'])fs.copyFileSync(path.join(__dirname,file+'.cjs'),path.join(f.root,file+'.cjs'));
   fs.writeFileSync(path.join(f.root,'pair.json'),JSON.stringify(f.cfg));
   const invoke=require('node:util').promisify(require('node:child_process').execFile);
   const cli=async(...args)=>JSON.parse((await invoke(process.execPath,['--no-warnings',path.join(f.root,'client.cjs'),...args],

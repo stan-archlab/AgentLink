@@ -56,7 +56,7 @@ async function readCodex(config,sources=[],includeUsage=true){
         }
       }catch{finish(null);}
     });
-    emit({id:1,method:'initialize',params:{clientInfo:{name:'agentlink_usage',title:'AgentLink usage',version:'4.4.1'}}});
+    emit({id:1,method:'initialize',params:{clientInfo:{name:'agentlink_usage',title:'AgentLink usage',version:'4.5.0'}}});
   }).catch(()=>null);
 }
 function readers(config){

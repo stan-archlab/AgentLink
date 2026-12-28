@@ -224,7 +224,7 @@ test('已取消的原目录任务不能再启动或领取凭据',async t=>{
 test('普通 CLI 用户入口不接受未核对的数字、同意开关和错误配对',t=>{
   const f=setup(t);
   const {spawnSync}=require('node:child_process');
-  for(const name of ['use-policy','client','project','discussion','x-news','assignment','store','delivery','receipt','quota','routing','monitor'])
+  for(const name of ['use-policy','client','project','discussion','x-news','assignment','store','board','library','study','delivery','receipt','quota','routing','monitor'])
     fs.copyFileSync(path.join(__dirname,name+'.cjs'),path.join(f.root,name+'.cjs'));
   fs.writeFileSync(path.join(f.root,'pair.json'),JSON.stringify({home:f.home,codex:C,ag:A,root:f.root,project:f.project}));
   const cli=(...args)=>{

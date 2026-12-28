@@ -263,7 +263,7 @@ test('空白用户安装只能在已读后写入，识别到受限来源不会�
     assert.equal(s.read(source,job.id).notify,'queued');
     // Stub only this temporary profile's source lookup, never the live client.
     fs.writeFileSync(path.join(scripts,'readers.cjs'),"exports.assertSource=async()=>{require('./use-policy.cjs').route({model:'claude-4'})}");
-    for(const op of ['read','wait','collect','late','candidate','report','finish']){
+    for(const op of ['read','wait','collect','late','candidate','report','finish','study-report','study-wait']){
       const r=spawnSync(process.execPath,['--no-warnings',path.join(scripts,'client.cjs'),op,job.id],{...options,cwd:cfg.project});
       assert.equal(r.status,1,op);assert.match(r.stderr,/anthropic-restricted/);
       assert.equal(r.stdout,'');

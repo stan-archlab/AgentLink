@@ -361,7 +361,7 @@ test('异步消息收信后额度检查跨过截止时间，不再留下发送�
 function cliFor(cfg,other){
   const invoke=require('node:util').promisify(require('node:child_process').execFile);
   const client=path.join(cfg.root,'client.cjs');
-  for(const f of ['use-policy','client','store','delivery','routing','assignment','receipt','quota','discussion','x-news','project','monitor'])fs.copyFileSync(path.join(__dirname,f+'.cjs'),path.join(cfg.root,f+'.cjs'));
+  for(const f of ['use-policy','client','store','board','library','study','delivery','routing','assignment','receipt','quota','discussion','x-news','project','monitor'])fs.copyFileSync(path.join(__dirname,f+'.cjs'),path.join(cfg.root,f+'.cjs'));
   fs.writeFileSync(path.join(cfg.root,'pair.json'),JSON.stringify(cfg));
   return async(source,...args)=>JSON.parse((await invoke(process.execPath,['--no-warnings',client,...args],
     {cwd:other,env:{...process.env,CODEX_THREAD_ID:source},windowsHide:true,timeout:10000})).stdout);
