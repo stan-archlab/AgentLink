@@ -1,4 +1,4 @@
-# AgentLink 4.4.0
+# AgentLink 4.4.1
 
 [简体中文](README.md) · **English**
 
@@ -8,6 +8,8 @@
 > AgentLink refuses recognized restricted routes without deleting files. **False positives and missed detections are possible.** A refusal after dispatch cannot undo a sent message or restore quota. Check the host, active provider, fallback models and any relays yourself. The liability limits and exceptions in the license apply.
 
 Ask Codex to get a second opinion from Google Antigravity or DeepSeek Harness. Each Codex conversation gets its own pairing, even when two conversations share a project. You keep working in the original apps.
+
+**New in 4.4.1** — When Google quota is unavailable, `status` shows the cause when known and how long the check took. You can still see the last failure after recovery. AgentLink ignores the numbers if the quota command reports a failure. If only one group or window fails, other valid windows can still trigger a pause. [See the troubleshooting example](#google-quota).
 
 > “Ask Antigravity to review these two options once. Send only this sanitized summary.”
 >
@@ -29,7 +31,7 @@ Ask Codex to get a second opinion from Google Antigravity or DeepSeek Harness. E
 
 Use a fresh installation with Node.js 24, a signed-in [Codex](https://openai.com/codex/) and at least one configured target. Use a permanent local folder without symlinks. Keep your existing configuration if setup reports a conflict. This installer does not upgrade an older installation. Keep each release together.
 
-Download `AgentLink-4.4.0.zip` and `AgentLink-4.4.0.zip.sha256` from **Releases**. The automatic source archives on GitHub have different checksums. Verify the ZIP before extracting it. Run the setup commands from the extracted folder containing `phase2`.
+Download `AgentLink-4.4.1.zip` and `AgentLink-4.4.1.zip.sha256` from **Releases**. The automatic source archives on GitHub have different checksums. Verify the ZIP before extracting it. Run the setup commands from the extracted folder containing `phase2`.
 
 For [Antigravity](https://antigravity.google/download/), install the desktop app and the [official CLI](https://antigravity.google/docs/cli/reference/) and sign in. AgentLink verifies the exact supported `agy 1.6.4` builds for Google quota checks and CLI project access. Third-party executables are not bundled. Check that `tools.googleCli` says `verified`. If the file is missing or different, stop and check your installation.
 
@@ -40,7 +42,7 @@ For [Antigravity](https://antigravity.google/download/), install the desktop app
 In PowerShell, compare the hash below with the SHA-256 on the release page.
 
 ~~~powershell
-Get-FileHash -LiteralPath .\AgentLink-4.4.0.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\AgentLink-4.4.1.zip -Algorithm SHA256
 ~~~
 
 After extraction, place the verified Windows CLI at `work\agentlink-tools\agy.exe` inside the release directory if using Antigravity. For a Microsoft Store installation of Codex, run the following preflight.
@@ -69,7 +71,7 @@ The skill goes in `~/.codex/skills/agentlink`. Local state goes in `~/Documents/
 Verify the download in Terminal.
 
 ~~~sh
-shasum -a 256 -c AgentLink-4.4.0.zip.sha256
+shasum -a 256 -c AgentLink-4.4.1.zip.sha256
 ~~~
 
 Look for `OK`. For Google, the installer checks `work/agentlink-tools/agy` first, then `~/.local/bin/agy`. Both Apple silicon and Intel CLI builds have been checked. Only the Apple silicon Harness package layout has been inspected.
@@ -140,13 +142,36 @@ AgentLink uses the accounts and routes you configure with each provider. Provide
 
 Only share information appropriate for the selected provider. Discussion content, task metadata, project names or paths and approved test files may reach it. Local state can contain pairings, messages, settings and quota samples. Native apps may retain their own conversations. Disabling a switch does not delete these records. The optional X announcement check uses a public index and starts off.
 
+<a id="google-quota"></a>
+
+## Why is Google quota missing after a completed check?
+
+Use `status` to inspect the latest saved readings without refreshing them. The `quota` command requests a check of both providers. Check `online` for the receiver's current availability and `refreshState` for the outcome of that request.
+
+For example, `refreshState=completed` means the receiver responded. If `quota.google` shows `reading=unavailable`, `reason=network-eof`, `checked=null` and `action=check`, the Google request ended before a reading arrived. This tells you neither how much quota remains nor which side closed the connection. The overall `quota.checked` timestamp can still advance.
+
+A sample may have a `quota.google.checked` timestamp even if the selected group or a window is missing, or the sample has expired. Look for `reading=incomplete` or `reading=expired` and check the individual windows.
+
+| `quota.google.reason` | Meaning and next step |
+| --- | --- |
+| `network-eof`, `network-error` | The response ended early or the connection failed. Check connectivity and keep the original job. |
+| `cli-timeout`, `request-timeout`, `timeout` | The local command timed out, the upstream request timed out, or the source of a confirmed timeout is unknown. A telemetry shutdown timeout does not invalidate a good reading. |
+| `service-unavailable`, `rate-limited` | The service reported unavailability or limited this request. Neither tells you the remaining subscription balance. |
+| `auth-required`, `access-denied` | Check sign-in and permissions for the selected account. |
+| `cli-missing`, `cli-unverified`, `cli-permission`, `cli-failed` | Check the official CLI installation, supported version and execution permissions. The last code indicates a command failure without a more specific cause. |
+| `empty-response`, `invalid-response`, `unknown` | The response was empty, unusable or lacked enough evidence to identify the cause. A missing reading does not mean zero quota. |
+
+After recovery, look for `reading=ok` and `reason=null`. The current `durationMs` measures the Google check in milliseconds. The optional `lastFailure` entry keeps only the latest failure category, time and known duration. Its `atLocal` field uses your local time zone. Eligibility still depends on current windows and `paused`. A historical failure never triggers a retry.
+
+AgentLink extracts fixed categories from the current command's output. It does not scan other sessions or historical CLI logs, or save raw errors in the status database. Errors reported only in separate logs may have no specific category.
+
 ## Troubleshooting
 
 | What you see | What to do |
 | --- | --- |
 | `refreshState=timeout` or `offline` | The client did not get a timely receiver response. Check the receiver. Do not report a cached value as current. |
 | `refreshState=completed` | Check each provider's `reading` and `paused` fields. A completed check can still have missing data. |
-| `reading=timeout`, `expired`, `incomplete` or `unavailable` | The upstream check timed out, the sample expired, a window is missing, or no usable result arrived. None means zero balance. |
+| `reading=timeout`, `expired`, `incomplete` or `unavailable` | A check timed out, the sample expired, a window is missing, or no usable result arrived. Check the current provider's fields before deciding whether to delegate. |
 | `refresh-quota`, `auto-quota` or `dispatch-changed` | A reading was missing, a known limit prevented automatic work, or the request changed. Stop and inspect the current status. Do not resend the job. |
 | `sent` with no verified reply | Wait on the same job. For Harness, `ds-inspect` can check persistence independently of the desktop display. |
 | `anthropic-restricted` or `policy-integrity` | Stop. Check the configured route, fallback models and the original complete package. Do not bypass the restriction or combine versions. |

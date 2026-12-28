@@ -1,4 +1,4 @@
-# AgentLink 4.4.0
+# AgentLink 4.4.1
 
 **简体中文** · [English](README.en.md)
 
@@ -9,7 +9,9 @@
 
 在 Codex 里点名反重力（Google Antigravity）或 DeepSeek Harness，让它们在自己的会话里参与协作。开启候选交付后，反重力还可以独立编写代码、补丁、测试和文档。Codex 负责分工、验收和整合。每个项目按真实目录匹配，每条来源聊天独立配对。
 
-**Windows 本地试用版，新增 [macOS 预览版](#macos)。** 商业、组织使用和再分发需另行取得书面授权。一般商用授权不解除 Anthropic 禁令。软件包只含通用源码、说明和离线示例。每个人使用自己的账号和额度。
+**Windows 本地试用版和 [macOS 预览版](#macos) 共用一个安装包。** 商业、组织使用和再分发需另行取得书面授权。一般商用授权不解除 Anthropic 禁令。软件包只含通用源码、说明和离线示例。每个人使用自己的账号和额度。
+
+**4.4.1 更新**　Google 额度没读到时，`status` 会显示可识别的原因和耗时。读数恢复后仍可查看最近一次失败。查额命令明确失败时，AgentLink 会忽略回包中的额度数字。若只有某个组或窗口报告错误，其他窗口仍可触发暂停。[查看排障示例](#google-quota)
 
 | 功能 | 反重力 | DeepSeek Harness |
 | --- | --- | --- |
@@ -26,9 +28,9 @@
 
 ### 开始前确认实际模型
 
-4.4.0 延续对 Claude 系列模型别名、第三方上游服务和回退模型的检查，并识别 macOS 上明确的相关应用路径。其他模型可按原有接入条件使用。聊天正文里提到 Claude、电脑上另装了相关应用或模型列表里出现该选项，都不会单独触发拦截。当前进程继承的宿主和路由环境变量可能触发判断，请核实自己的活动配置。
+4.4.1 延续对 Claude 系列模型别名、第三方上游服务和回退模型的检查，并识别 macOS 上明确的相关应用路径。其他模型可按原有接入条件使用。聊天正文里提到 Claude、电脑上另装了相关应用或模型列表里出现该选项，都不会单独触发拦截。当前进程继承的宿主和路由环境变量可能触发判断，请核实自己的活动配置。
 
-下载 Releases 的同名 ZIP 和 `.sha256` 到同一目录。Windows 用 `Get-FileHash -LiteralPath .\AgentLink-4.4.0.zip -Algorithm SHA256` 核对下载页摘要。macOS 用 `shasum -a 256 -c AgentLink-4.4.0.zip.sha256`，确认 ZIP 显示 `OK`。GitHub 自动生成的源码归档摘要不同。
+从 Releases 下载 `AgentLink-4.4.1.zip` 和 `AgentLink-4.4.1.zip.sha256` 到同一目录。Windows 用 `Get-FileHash -LiteralPath .\AgentLink-4.4.1.zip -Algorithm SHA256` 核对下载页摘要。macOS 用 `shasum -a 256 -c AgentLink-4.4.1.zip.sha256`，确认 ZIP 显示 `OK`。GitHub 自动生成的源码归档摘要不同。
 
 请使用同一版本的完整文件。安装器和已装组件加载 `use-policy.cjs` 时会核对文件内容。文件缺失、被替换或版本不匹配会返回 `policy-integrity`。请暂停操作，保留项目、配对和配置，核对发行包。下载新版不会自动更新已装的客户端、收发组件或插件。`status.version` 只表示当前客户端版本。安装器只面向全新安装，请勿混装或覆盖旧目录。
 
@@ -250,6 +252,29 @@ $client = Join-Path $HOME '.codex\skills\agentlink\scripts\client.cjs'
 派发前按交付类型核对当前配对近七天的额度变化。至少有三次可用记录时，参考最近最多二十次中每个窗口的最大降幅。如果可能低于保留量或触及提醒，维持常规分工。样本不足时不估算剩余次数。并行使用同一账号会影响观察值，保留量不保证任务结束后仍有这么多余额。
 
 只有因余额调整而增加的任务才带 `--extra`。程序在入队、取单、发出前核对条件。条件变化时返回 `workload-changed`，不补发。已发出的内容无法撤回。候选稿尚待验收或上一次收尾采样未完成时，也不会建议追加工作。
+
+<a id="google-quota"></a>
+
+## 为什么查额已完成，Google 额度却是空的？
+
+`status` 显示已有记录，不会触发刷新。`quota` 请求一次双端查额。先看 `online` 判断收发组件现在是否在线，再看 `quota` 返回的 `refreshState`。其中 `offline` 表示组件离线，`timeout` 表示客户端没有及时等到回应，`completed` 表示组件已回应。
+
+例如，`refreshState=completed` 时，`quota.google` 仍可能显示 `reading=unavailable`、`reason=network-eof`、`checked=null` 和 `action=check`。这说明 Google 请求在读到额度前中断了。仅凭这条记录，无法判断剩余额度或断开连接的是哪一端。整轮采样的 `quota.checked` 仍会更新。
+
+若返回的样本缺少所选组或某个窗口，或样本已经过期，`quota.google.checked` 仍可能有时间戳。请查看 `reading=incomplete` 或 `reading=expired`，并核对具体窗口。
+
+| `quota.google.reason` | 含义及建议 |
+| --- | --- |
+| `network-eof`、`network-error` | 响应提前结束或发生其他连接错误。检查网络，保留原任务 |
+| `cli-timeout`、`request-timeout`、`timeout` | 分别为本机命令超时、上游请求超时、已确认但未细分的超时。退出时的遥测超时不会推翻有效读数 |
+| `service-unavailable`、`rate-limited` | 本次请求遇到服务不可用或请求限制。不能据此推算订阅余额 |
+| `auth-required`、`access-denied` | 核对当前账号的登录状态和权限 |
+| `cli-missing`、`cli-unverified`、`cli-permission`、`cli-failed` | 核对官方 CLI 是否已安装、版本是否受支持、是否有执行权限。最后一项表示命令失败且没有更具体的原因 |
+| `empty-response`、`invalid-response`、`unknown` | 未返回内容、回包不可用或证据不足。不要把缺失读数当成零余额 |
+
+读数恢复时，当前字段显示 `reading=ok` 和 `reason=null`。`durationMs` 是 Google 这次读取耗时，单位为毫秒。`lastFailure` 只保留最近一次失败的原因、时间和已知耗时，`atLocal` 按本机时区显示。历史故障不参与派单。派单前仍须核对有效窗口和 `paused`，不得自动重发受阻任务。
+
+AgentLink 只从本次命令的输出提取固定类别，不扫描其他会话或历史 CLI 日志，也不把原始报错存入状态库。若错误只出现在独立日志里，可能无法细分原因。
 
 ## 测试与故障判断
 
