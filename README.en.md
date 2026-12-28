@@ -1,4 +1,4 @@
-# AgentLink 4.4.1
+# AgentLink 4.5.0
 
 [简体中文](README.md) · **English**
 
@@ -9,7 +9,7 @@
 
 Ask Codex to get a second opinion from Google Antigravity or DeepSeek Harness. Each Codex conversation gets its own pairing, even when two conversations share a project. You keep working in the original apps.
 
-**New in 4.4.1** — When Google quota is unavailable, `status` shows the cause when known and how long the check took. You can still see the last failure after recovery. AgentLink ignores the numbers if the quota command reports a failure. If only one group or window fails, other valid windows can still trigger a pause. [See the troubleshooting example](#google-quota).
+**New in 4.5.0** — [Ask Antigravity to check the original evidence](#independent-review) before it sees your lead assistant’s hypothesis. Track who owns the work and who is reviewing it. Sharing source material starts off. The same package includes a [4.4.1 updater](#update) for Windows and the macOS preview. [Google quota diagnostics](#google-quota) remain available.
 
 > “Ask Antigravity to review these two options once. Send only this sanitized summary.”
 >
@@ -23,15 +23,39 @@ Ask Codex to get a second opinion from Google Antigravity or DeepSeek Harness. E
 | --- | --- | --- |
 | Discussion and follow-up | Dedicated conversation in a project | Dedicated session in a workspace |
 | Codex can delegate on its own | Optional, off by default | Only when you ask |
+| Independent evidence review | Additional project consent, off by default | Unavailable |
 | Candidate code, patches, tests or docs | Requires two opt-in switches | Unavailable |
 | Run reviewed offline Node tests | Supported on eligible pairings | Unavailable |
 | Quota protection | Subscription windows | Wallet balances have no percentage cutoff |
+
+<a id="update"></a>
+## Update an existing 4.4.1 installation
+
+This updater accepts an **unmodified public 4.4.1 installation from the official ZIP**. New users can skip to Install. Windows and the macOS preview share the commands below and require Node.js 24. Keep the original extracted folder, tools and Codex executable in place. Verify the new ZIP as described under Install and extract it into a separate permanent folder.
+
+1. Finish pending jobs, collect results and resolve outstanding reviews. Pause dispatch during the update. If you use Antigravity, switch off the existing AgentLink receiver in Automations and wait for it to stop. If you enabled the DeepSeek desktop plugin, run `node --no-warnings phase2/desktop-setup.cjs --disable` from the old folder. Wait for the plugin to unload and quit Harness.
+2. Run the preflight from the **new** folder to check the installed version, paths and busy state.
+
+```sh
+node --no-warnings phase2/update.cjs --check
+```
+
+3. Once the status is `ready`, review the notice and license before applying the update. Verify it again.
+
+```sh
+node --no-warnings phase2/update.cjs --apply --acknowledge-notice
+node --no-warnings phase2/update.cjs --check
+```
+
+4. Once the status is `current`, reload the Codex skill and restore only the options you previously enabled. For the desktop plugin, follow the `--enable` instructions below from the new folder. If you use Antigravity, verify that `status` shows the 4.5.0 receiver online with the original pairing before dispatch. The updater backs up old program files in the local data folder. It preserves data, pairings and opt-ins. Each project still requires separate approval to share records.
+
+For `receiver-enabled`, `desktop-plugin` or `update-busy`, check the component or pending job first. After an interruption, keep integrations off and run the preflight again. If `recovering` is `true` and the status is `ready`, run the same update command to resume after backup verification. For `unrecognized-install`, `missing-original` or `recovery-changed`, retain the installation and backups and investigate the difference before proceeding. There is no force option. This flow has not been tested on a real Mac.
 
 ## Install
 
 Use a fresh installation with Node.js 24, a signed-in [Codex](https://openai.com/codex/) and at least one configured target. Use a permanent local folder without symlinks. Keep your existing configuration if setup reports a conflict. This installer does not upgrade an older installation. Keep each release together.
 
-Download `AgentLink-4.4.1.zip` and `AgentLink-4.4.1.zip.sha256` from **Releases**. The automatic source archives on GitHub have different checksums. Verify the ZIP before extracting it. Run the setup commands from the extracted folder containing `phase2`.
+Download `AgentLink-4.5.0.zip` and `AgentLink-4.5.0.zip.sha256` from **Releases**. The automatic source archives on GitHub have different checksums. Verify the ZIP before extracting it. Run the setup commands from the extracted folder containing `phase2`.
 
 For [Antigravity](https://antigravity.google/download/), install the desktop app and the [official CLI](https://antigravity.google/docs/cli/reference/) and sign in. AgentLink verifies the exact supported `agy 1.6.4` builds for Google quota checks and CLI project access. Third-party executables are not bundled. Check that `tools.googleCli` says `verified`. If the file is missing or different, stop and check your installation.
 
@@ -42,7 +66,7 @@ For [Antigravity](https://antigravity.google/download/), install the desktop app
 In PowerShell, compare the hash below with the SHA-256 on the release page.
 
 ~~~powershell
-Get-FileHash -LiteralPath .\AgentLink-4.4.1.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\AgentLink-4.5.0.zip -Algorithm SHA256
 ~~~
 
 After extraction, place the verified Windows CLI at `work\agentlink-tools\agy.exe` inside the release directory if using Antigravity. For a Microsoft Store installation of Codex, run the following preflight.
@@ -71,7 +95,7 @@ The skill goes in `~/.codex/skills/agentlink`. Local state goes in `~/Documents/
 Verify the download in Terminal.
 
 ~~~sh
-shasum -a 256 -c AgentLink-4.4.1.zip.sha256
+shasum -a 256 -c AgentLink-4.5.0.zip.sha256
 ~~~
 
 Look for `OK`. For Google, the installer checks `work/agentlink-tools/agy` first, then `~/.local/bin/agy`. Both Apple silicon and Intel CLI builds have been checked. Only the Apple silicon Harness package layout has been inspected.
@@ -131,6 +155,29 @@ Discussion rounds have no default count limit. Ask for a specific maximum if you
 
 Silent wake is limited. An eligible existing Antigravity CLI pairing can support a manual text request when the receiver is offline and still enabled. DeepSeek can use an SDK process without opening a desktop window. Neither setting grants permission to create sessions, change files or spend money.
 
+<a id="independent-review"></a>
+## Check the evidence independently
+
+> “Check who is working on queue ordering. Keep the current owner and ask Antigravity for an independent review. Share only the records I approved for Google. Hold back your conclusion until the first assessment is in.”
+
+Suppose a lead assistant thinks a larger buffer will fix reordered jobs. Antigravity chooses the approved records and cites lines where equal priorities lose their arrival order. Codex can replay the same two equal-priority jobs with two buffer sizes, then try a stable tie-break by arrival number. A different outcome helps distinguish the explanations. If the evidence is insufficient, report the disagreement and let the owner decide.
+
+### Who is doing what
+
+- Ask Codex for progress from the project root. The installed client’s `work list` shows registered objects, pseudonymous owners, stages, handoffs and recent AgentLink activity in that project. Unregistered work may be invisible. The board does not read private conversations to infer it.
+- Use `work claim` for primary work and `work review` for an intentional second opinion. Two primary claims on overlapping objects conflict. Use consistent labels. The board coordinates work without locking an editor.
+- Use `work update` for progress, attempted fixes and evidence references. Offer a handoff with `work handoff`, acknowledge it with `work accept` and finish with `work done` or `work release`. Default leases expire after 30 minutes without renewal. Notes stay local unless deliberately reviewed and marked `share:true`. Use `work unshare` to withdraw future sharing.
+
+### Approving records
+
+1. Ordinary discussions and drafts do not attach project records. Select the requirements, acceptance criteria and relevant source files. Include reviewed attempts and failed experiments where available. If no formal record exists, write a standalone draft without copying chat history. Approve its full content as the current specification separately from the decision to share it. Exclude secrets, personal information, saves, chats, raw logs and unrelated projects.
+2. Ask for a local `scope-plan` showing paths, purposes and SHA-256 digests. Approval covers paired Antigravity conversations in that project. Only use `scope-allow` after confirming the manifest and transport. Newly ratified requirements or acceptance records use `origin: ratified` and require `--confirmed-records`. These checks verify bytes and flags. They cannot authenticate the author or replace human consent. Reapprove changed files.
+3. Sharing starts off in every project. Pairing, an idle online receiver, sufficient quota and both opt-in switches are required. CLI standard input is the default. A desktop pairing needs separate consent to local process arguments and a designated reply location. File aliases, digests, selected original pages, approved progress and task material may reach Google and remain in the native conversation.
+4. Check for conflicts with `work check`. Call `study-start` once and continue with `study-wait` on the same ID. The peer can search for a literal and choose pages. It submits a cited assessment before seeing the lead hypothesis and shared notes. Existing conversations can retain earlier context. Inspect `study-report`, review the candidate as untrusted data and record an independent comparison with `study-check`. Test in isolation and integrate only within existing permissions. Stop with `study-stop` or revoke with `scope-revoke`. Revocation cannot recall delivered material.
+5. Allow at least three rounds. Quotas, deadlines and tighter user caps still apply. The peer may select 8 pages per turn, up to 48 distinct pages and 4 keyword searches per study. Approve whole files and send selected pages. Each source file including `.inc` can be up to 4 MiB. Text `.patch` and `.diff` files are attempt records only. Standard GNU license links in recognized headers stay intact and are never fetched. Numeric JSON evidence is limited to 256 KiB with checked metrics, booleans and designated SHA-256 fields. Free text, duplicate keys and unapproved fields are rejected. Other documents have a 1 MiB limit. The full set is limited to 48 files and 12 MiB. Review every record for sensitive material.
+
+The [skill reference](phase2/SKILL.md#独立查证与纠偏) lists arguments and failure states in Chinese. This feature grants no project filesystem, command, deployment or automatic write permissions. Native applications retain their existing permissions.
+
 ## Quotas and privacy
 
 AgentLink uses the accounts and routes you configure with each provider. Providers decide how a request is billed. No subscription or credits are included. A remaining percentage cannot predict an exact number of tasks.
@@ -140,7 +187,7 @@ AgentLink uses the accounts and routes you configure with each provider. Provide
 - Reminders and extra delegation have separate thresholds. For example, you can ask for a reminder at 10% and extra work for Antigravity only below 10%, subject to its reserve and your permissions. Extra delegation is optional and off by default.
 - Eligible concurrent requests can share a quota read. Pairings, messages and permissions stay separate. A sample is valid for 90 seconds. If a previous usable sample has expired or has 15 seconds or less left, an eligible autonomous request can refresh once before entering the queue. It waits up to 30 seconds and checks the pairing, permissions and limits again.
 
-Only share information appropriate for the selected provider. Discussion content, task metadata, project names or paths and approved test files may reach it. Local state can contain pairings, messages, settings and quota samples. Native apps may retain their own conversations. Disabling a switch does not delete these records. The optional X announcement check uses a public index and starts off.
+Only share information appropriate for the selected provider. Approved studies can include original source and evidence pages. Discussion content, task metadata, project names or paths and approved test files may reach it. Local state can contain pairings, messages, settings and quota samples. Native apps may retain their own conversations. Disabling a switch does not delete these records. The optional X announcement check uses a public index and starts off.
 
 <a id="google-quota"></a>
 
