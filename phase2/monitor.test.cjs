@@ -200,6 +200,69 @@ test('区分上游超时、无读数、过期和成功，诊断信息不保存�
   assert.equal(m.view().google.reading,'expired');
   assert.equal(m.view().codex.reading,'expired');
 });
+test('Google 失败分类、耗时与上一次失败可跨单端刷新和恢复，旧暂停不能被空读数解除',t=>{
+  const {m,sample,now,advance}=setup(t);
+  m.record(sample('pro',.02,.6));
+  advance(13000);
+  const s=sample('pro',.7,.9),event={at:now(),reason:'network-eof',durationMs:12000};
+  m.record({...s,google:null,issues:{google:'network-eof',detail:'private'},googleDurationMs:12000});
+  const check=()=>{
+    const g=m.view().google;
+    assert.equal(g.reading,'unavailable');assert.equal(g.reason,'network-eof');
+    assert.equal(g.checked,null);assert.equal(g.durationMs,12000);assert.deepEqual(g.lastFailure,event);
+    assert.equal(g.paused,true);assert.equal(g.action,'block');
+    assert.ok(!JSON.stringify(m.current()).includes('private'));
+  };
+  check();m.recordCodex(sample().codex);check();
+  m.record({...sample(),googleDurationMs:2500});
+  const recovered=m.view().google;
+  assert.equal(recovered.reason,null);assert.equal(recovered.reading,'ok');assert.equal(recovered.paused,false);
+  assert.equal(recovered.durationMs,2500);assert.deepEqual(recovered.lastFailure,event);
+  advance(90001);
+  assert.equal(m.view().google.reading,'expired');assert.equal(m.view().google.reason,null);
+  assert.deepEqual(m.view().google.lastFailure,event);
+});
+test('诊断只接受固定类别和有限数字，确认超时与未知原因分开',t=>{
+  const {m,now,advance}=setup(t);
+  assert.equal(m.view().google.lastFailure,null);assert.equal(m.view().google.reason,null);
+  for(const issue of ['timeout','cli-timeout','request-timeout','service-unavailable','private','toString']){
+    advance(3000);m.record({issues:{google:issue},googleDurationMs:'private',lastGoogleFailure:{at:1,reason:'private'}});
+    const view=m.view().google;
+    assert.equal(view.reading,issue.endsWith('timeout')?'timeout':'unavailable');
+    const reason=['private','toString'].includes(issue)?'unknown':issue;
+    assert.equal(view.reason,reason);
+    assert.deepEqual(view.lastFailure,{at:now(),reason,durationMs:null});
+    assert.equal(view.durationMs,null);assert.ok(!JSON.stringify(m.current()).includes('private'));
+  }
+});
+test('乱序样本既不覆盖最近失败的原因和耗时，也不污染新读数的耗时',t=>{
+  const {m,sample,advance}=setup(t);
+  const old=sample();
+  m.record({...sample(),googleDurationMs:456});
+  m.record({...old,googleDurationMs:123});assert.equal(m.view().google.durationMs,456);
+  advance(10);
+  m.record({google:null,googleDurationMs:789,issues:{google:'network-eof'}});
+  const event=m.view().google.lastFailure;
+  advance(10);m.record({...old,googleDurationMs:123});
+  const g=m.view().google;
+  assert.equal(g.checked,null);assert.equal(g.reason,'network-eof');
+  assert.equal(g.durationMs,789);assert.deepEqual(g.lastFailure,event);
+  advance(90001);m.record({...old,googleDurationMs:111});
+  assert.equal(m.view().google.reason,'network-eof');
+  assert.equal(m.view().google.durationMs,789);assert.deepEqual(m.view().google.lastFailure,event);
+});
+test('明确的服务失败不能凭同一回包的高额度解除已有暂停',async t=>{
+  const {m,sample}=setup(t);
+  m.record(sample('pro',.01,.7));
+  const usage={status:503,num_turns:0,command:{name:'usage',data:{groups:[{buckets:['5h','weekly'].map(window=>
+    ({id:'gemini-'+window,window,remaining_fraction:.98}))}]}}};
+  const issues={};
+  const google=await require('./quota.cjs').query(async()=>JSON.stringify(usage),reason=>{issues.google=reason;});
+  m.record({google,issues});
+  const view=m.view().google;
+  assert.equal(view.paused,true);assert.equal(view.action,'block');assert.equal(view.reason,'service-unavailable');
+  assert.equal(view.checked,null);assert.equal(view.reading,'unavailable');
+});
 test('额度有数值但缺刷新字段时仍可保存，重复样本不重发预警',t=>{
   const {m,sample}=setup(t);const item=sample('promax',.08,.8,12);
   delete item.google.gemini['5h'].reset;

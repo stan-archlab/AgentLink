@@ -17,6 +17,7 @@ function localStamp(n){
 function detail(q){
   for(const v of [q.google,q.codex,q.googleOther]){
     if(!v)continue;
+    if(v.lastFailure)v.lastFailure.atLocal=localStamp(v.lastFailure.at);
     for(const w of Object.values(v.pausedWindows||{}))w.resetLocal=localStamp(w.reset);
     for(const w of Object.values(v.windows)){
       w.resetLocal=localStamp(w.reset);

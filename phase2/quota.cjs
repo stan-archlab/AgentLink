@@ -28,17 +28,25 @@ function policy(overrides={}){
      !Number.isInteger(p.timeoutMinutes)||p.timeoutMinutes<1||p.timeoutMinutes>120)invalid();
   return p;
 }
+function failedPart(x){
+  return x?.is_error===true||x?.success===false||x?.ok===false||!!x?.error||!!serviceIssue(x);
+}
 function parse(raw,at=Date.now()){
   if(raw?.command?.name!=='usage'||raw.num_turns!==0||!Array.isArray(raw.command.data?.groups))return null;
+  // Explicit failure takes precedence over any stale buckets in the envelope.
+  if([raw,raw.command,raw.command.data].some(failedPart))return null;
   const r={at,gemini:{},'3p':{}};
   const seen=new Set();
   for(const g of raw.command.data.groups){
     if(!Array.isArray(g?.buckets))continue;
+    const failedGroup=failedPart(g);
     for(const b of g.buckets){
       const group=groups.find(key=>b?.id===key+'-'+b?.window);
       if(!group||!windows.includes(b.window))continue;
       if(seen.has(b.id))return null;
       seen.add(b.id);
+      // Preserve independent windows so a real low reading can still pause.
+      if(failedGroup||failedPart(b))continue;
       const f=b.remaining_fraction;
       if(!Number.isFinite(f)||f<0||f>1)continue;
       const reset=b.reset_time==null?null:Date.parse(b.reset_time);
@@ -48,11 +56,87 @@ function parse(raw,at=Date.now()){
   }
   return seen.size?r:null;
 }
+// Never forward exception text, request URLs, CLI output or arbitrary codes.
+const googleIssues=new Set(['timeout','cli-timeout','request-timeout','network-eof','network-error',
+  'service-unavailable','auth-required','access-denied','rate-limited','cli-missing','cli-unverified',
+  'cli-permission','cli-failed','empty-response','invalid-response']);
+const googleIssue=value=>googleIssues.has(value)?value:'unknown';
+function processIssue(e){
+  if(e?.killed&&e.signal==='SIGTERM'&&e.code==null)return 'cli-timeout';
+  if(e?.code==='ETIMEDOUT')return 'timeout';
+  if(e?.code==='ENOENT')return 'cli-missing';
+  if(e?.code==='EACCES'||e?.code==='EPERM')return 'cli-permission';
+  if(e?.message==='invalid-cli')return 'cli-unverified';
+}
+function serviceIssue(value){
+  let fallback;
+  for(const raw of [value?.status,value?.code]){
+    if(typeof raw!=='number'&&typeof raw!=='string')continue;
+    const token=String(raw).trim().toUpperCase();
+    const http=token.match(/^(?:HTTP(?:\/\d+(?:\.\d+)?)?\s+)?([45]\d\d)(?:\s|$)/);
+    const code=http?.[1]??token.replace(/[_ -]/g,'');
+    if(code==='503'||code==='UNAVAILABLE'||code==='SERVICEUNAVAILABLE')return 'service-unavailable';
+    if(code==='504'||code==='408'||code==='DEADLINEEXCEEDED')return 'request-timeout';
+    if(code==='401'||code==='UNAUTHENTICATED')return 'auth-required';
+    if(code==='403'||code==='PERMISSIONDENIED')return 'access-denied';
+    if(code==='429'||code==='RESOURCEEXHAUSTED')return 'rate-limited';
+    if(/^(?:[45]\d\d|[1-9]|1[0-6])$/.test(code)||['ERROR','FAIL','FAILED','FAILURE','CANCELLED','CANCELED','UNKNOWN','INVALIDARGUMENT',
+      'NOTFOUND','ALREADYEXISTS','FAILEDPRECONDITION','ABORTED','OUTOFRANGE','UNIMPLEMENTED','INTERNAL','DATALOSS'].includes(code))
+      fallback='invalid-response';
+  }
+  return fallback;
+}
+function requestIssue(value){
+  const issue=serviceIssue(value);
+  if(issue&&issue!=='invalid-response')return issue;
+  const text=typeof value==='string'?value:value?.message;
+  if(typeof text!=='string'||/telemetry|shutdown/i.test(text))return issue;
+  const rpc=text.match(/\bcode\s*=\s*([a-z_]+)\b/i);
+  const http=text.match(/\b(401 Unauthorized|403 Forbidden|408 Request Timeout|429 Too Many Requests|503 Service Unavailable|504 Gateway Timeout)\b/i);
+  const status=serviceIssue({status:rpc?.[1],code:http?.[1].slice(0,3)});
+  if(status)return status;
+  if(/\b(?:(?:Post|Get|Put|Patch) "[^"\r\n]+"|proxyconnect tcp|read tcp [\da-f.:\[\]]{2,48}:\d{1,5}->[\da-f.:\[\]]{2,48}:\d{1,5}):\s*(?:unexpected\s+)?EOF\s*$/i.test(text))return 'network-eof';
+  if(/\b(?:context deadline exceeded|DEADLINE_EXCEEDED|i\/o timeout|request timed out|TLS handshake timeout)\b/i.test(text))return 'request-timeout';
+  if(/\b(?:connection (?:refused|reset|aborted|was forcibly closed)|actively refused it|no such host|network is unreachable|ECONNRESET|ENOTFOUND)\b/i.test(text))return 'network-error';
+  return issue;
+}
+function usageResult(out,err,stderr=''){
+  const fail=issue=>({sample:null,issue});
+  const local=processIssue(err);
+  if(local)return fail(local);
+  let raw,sample;
+  try{raw=JSON.parse(out);if(!err)sample=parse(raw);}catch{}
+  if(sample)return {sample};
+  let fallback;
+  for(const section of [raw,raw?.command,raw?.command?.data]){
+    for(const value of [section?.error,section]){
+      const explicit=requestIssue(value);
+      if(explicit==='invalid-response')fallback=explicit;
+      else if(explicit)return fail(explicit);
+    }
+  }
+  // Only failures of this usage request are evidence. A CLI run can also
+  // log unrelated plugin, updater and telemetry errors, even on success.
+  for(const channel of [stderr,raw===undefined?out:null]){
+    if(typeof channel!=='string')continue;
+    for(const line of channel.split(/\r?\n/).reverse()){
+      if(!/\b(?:loadCodeAssist(?:Response)?|retrieveUserQuota(?:Summary)?|fetchAvailableModels|failed to (?:get|fetch) quota)\b/i.test(line))continue;
+      const reason=requestIssue(line);
+      if(reason)return fail(reason);
+    }
+  }
+  return fail(fallback||(err?'cli-failed':typeof out==='string'&&out.trim()?'invalid-response':'empty-response'));
+}
 async function query(read,onIssue){
-  try{return parse(JSON.parse(await read()));}catch(e){
-    if(e?.code==='ETIMEDOUT')onIssue?.('timeout');
+  let out;
+  try{out=await read();}catch(e){
+    const issue=processIssue(e)||googleIssue(e?.issue);
+    if(issue!=='unknown')onIssue?.(issue);
     return null;
   }
+  const {sample,issue}=usageResult(out);
+  if(issue)onIssue?.(issue);
+  return sample;
 }
 const digest='23a63ac81eac53b55b62f41638b684a38c80a961a875999e71a14279e6e338582264a270c1fa09871006522839c3af8dd1e22a980f14e6e6728c90fced14bb2c';
 function cliExecutable(project,home){
@@ -82,16 +166,17 @@ function officialReader(project){
   const verified=cliExecutable(project);
   return async()=>{
     const {exe:file,env}=await verified();
-    return new Promise((resolve,reject)=>{
+    // Only this child process's output. Never read other CLI runs or keep a log.
+    const {err,out,stderr}=await new Promise(resolve=>{
       const child=execFile(file,['usage','--json'],{env,cwd:path.dirname(file),shell:false,windowsHide:true,
-        timeout:22000,maxBuffer:524288,encoding:'utf8'},(e,out)=>{
-        if(!e)return resolve(out);
-        const failure=Error('quota-unavailable');
-        if(e.killed&&e.signal==='SIGTERM'&&e.code==null)failure.code='ETIMEDOUT';
-        reject(failure);
-      });
-      child.stdin.on('error',()=>{});child.stdin.end();
+        timeout:22000,maxBuffer:524288,encoding:'utf8'},(err,out,stderr)=>resolve({err,out,stderr}));
+      child.stdin?.on('error',()=>{});child.stdin?.end();
     });
+    if(err||stderr){
+      const {issue}=usageResult(out,err,stderr);
+      if(issue)throw Object.assign(Error('quota-unavailable'),{issue});
+    }
+    return out;
   };
 }
 function freshBucket(sample,b,now){
@@ -172,4 +257,4 @@ function codexView(sample,p=defaultPolicy,now=Date.now(),lastPlan=null){
     noticeWeek:p.codexNoticePct??p.noticeWeek},now,enabled);
   return {...v,plan,rulePlan,enabled,action:v.paused?'block':'inform'};
 }
-module.exports={cliExecutable,parseCodex,codexView,defaultPolicy,policy,parse,query,officialReader,assess,estimate,delta,pausePct,sampleTtl};
+module.exports={cliExecutable,parseCodex,codexView,defaultPolicy,policy,parse,query,officialReader,assess,estimate,delta,pausePct,sampleTtl,usageResult,googleIssue};
