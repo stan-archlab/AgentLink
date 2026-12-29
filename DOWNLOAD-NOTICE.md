@@ -1,8 +1,12 @@
-# AgentLink 4.5.1 下载前须知 · Before you download
+# AgentLink 4.5.2 下载前须知 · Before you download
 
 > [!WARNING]
 > **仅限个人非商业使用。禁止一切与 Anthropic 相关的使用。**  
 > **Personal non-commercial use only. All Anthropic-related use is prohibited.**
+>
+> **[NoClaude Code 维护者政策](NOCLAUDE.md)**　禁止直接或间接使用 Claude Code 读取、索引或分析 AgentLink 的代码和文档。禁止将这些材料作为上下文提供给 Claude Code。只读访问、后台索引和第三方转交同样受限。
+>
+> **[NoClaude Code maintainer policy](NOCLAUDE.md)** Do not use Claude Code, directly or indirectly, to read, index or analyze AgentLink code or documentation. Do not provide these materials to Claude Code as context. This includes read-only access, background indexing and third-party handoffs.
 
 下载、安装或接入任何服务前，请阅读随本版本发布的 [许可全文](LICENSE)，特别是第三条的禁止范围和第五条的责任限制。用途不符合时，请勿下载或使用。
 
@@ -20,7 +24,7 @@
 
 ## 识别、误判与责任限制
 
-4.5.1 保留对可见模型别名、上游服务和回退路径的检查，并识别明确的 macOS 相关应用目录。macOS 为预览版，尚未通过实机联调。其他模型仍按现有接入条件使用。仅在聊天里提及某个名称或列出可选模型不会单独触发拦截。
+4.5.2 保留对可见模型别名、上游服务和回退路径的检查，并识别明确的 macOS 相关应用目录。macOS 为预览版，尚未通过实机联调。其他模型仍按现有接入条件使用。仅在聊天里提及某个名称或列出可选模型不会单独触发拦截。
 
 请核对发行附件的 SHA-256。加载 `use-policy.cjs` 时发现内容变化、版本不符或缺失，官方入口会返回 `policy-integrity` 并停止当前操作。请保留个人数据，重新核对原始发行包。本地检查无法约束重写整个客户端的人。许可第三条同样适用于为受限用途改写或移除检查的行为。
 
@@ -36,9 +40,9 @@
 
 **Independent review starts off.** After you approve exact project records, versions and transport, selected pages, aliases, digests and approved progress may reach Google and remain in a native conversation. Desktop delivery also uses local process arguments. SHA-256 detects changes without proving authorship or privacy. Inspect records before approval. Use `scope-revoke` to stop future reads. Delivered information cannot be recalled. Exclude private conversations, credentials, raw logs, saves and anything you lack permission to share.
 
-Version 4.5.1 checks visible model aliases, upstream providers, fallback routes and explicit macOS app paths. The macOS preview has not been tested on a real Mac. Mentioning a name in chat or listing an available model alone does not trigger a refusal. Other models remain subject to the normal requirements for each client.
+Version 4.5.2 checks visible model aliases, upstream providers, fallback routes and explicit macOS app paths. The macOS preview has not been tested on a real Mac. Mentioning a name in chat or listing an available model alone does not trigger a refusal. Other models remain subject to the normal requirements for each client.
 
-Compare the release asset with the SHA-256 on its download page. An absent, modified or mismatched policy file causes official entry points to stop the operation with `policy-integrity`. Preserve personal data and check the original package. A local check cannot detect every rewrite of a client. Section 3 also prohibits removing or evading checks to carry out or facilitate prohibited use.
+Compare the release asset with the SHA-256 on its download page. An absent, modified or mismatched `use-policy.cjs` file causes official entry points to stop the operation with `policy-integrity`. Preserve personal data and check the original package. A local check cannot detect every rewrite of a client. Section 3 also prohibits removing or evading checks to carry out or facilitate prohibited use.
 
 Read [the license](LICENSE), especially sections 3 and 5, before downloading, installing or connecting a service. Do not download or use the software for a prohibited purpose.
 

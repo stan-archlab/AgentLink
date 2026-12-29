@@ -155,7 +155,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   function online(){
     if(maintenance())return false;
-    const seen=q('SELECT seen FROM pulse WHERE k=451')?.seen;
+    const seen=q('SELECT seen FROM pulse WHERE k=452')?.seen;
     const legacy=q('SELECT seen FROM pulse WHERE k=1')?.seen;
     return seen!==undefined && now()>=seen && now()-seen<45000 && (legacy===undefined||now()-legacy>=15000);
   }
@@ -191,7 +191,7 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
     const coordination={scope:auth.enabled?{enabled:true,digest:auth.digest,files:auth.files.length,desktop:auth.desktop}:{enabled:false},
       active:q("SELECT count(*) AS n FROM shared_work WHERE project=? AND state='active' AND expires>?",here.key,now()).n,
       currentStudy:research.current(here.key,source)};
-    return {version:'4.5.1',online:online(),source,project:here.label,projectKey:here.box,delivery:drafts.settings(),coordination,
+    return {version:'4.5.2',online:online(),source,project:here.label,projectKey:here.box,delivery:drafts.settings(),coordination,
       ...routes.describe(source),jobs,quota,workload:planWork(source,quota)};
   }
   function projects(source){expire();return routes.list(source);}
@@ -653,12 +653,12 @@ function openStore(config,now=Date.now,folder=config.project||config.root){
   }
   function close(){
     for(const channel of channels.values())channel.stop(Object.assign(Error('worker-closed'),{code:'worker-closed'}));
-    try{if(workerLock)change("DELETE FROM pulse WHERE k=451");}
+    try{if(workerLock)change("DELETE FROM pulse WHERE k=452");}
     finally{db.close();workerLock?.close();}
   }
   function pulse(){
-    const t=now(),last=q('SELECT seen FROM pulse WHERE k=451')?.seen;
-    if(last===undefined||t-last>=5000||last>t)change('INSERT OR REPLACE INTO pulse(k,seen) VALUES(451,?)',t);
+    const t=now(),last=q('SELECT seen FROM pulse WHERE k=452')?.seen;
+    if(last===undefined||t-last>=5000||last>t)change('INSERT OR REPLACE INTO pulse(k,seen) VALUES(452,?)',t);
   }
   function pending(){
     pulse();
