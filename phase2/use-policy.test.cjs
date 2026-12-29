@@ -4,6 +4,21 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {spawnSync}=require('node:child_process');
 const {randomUUID}=require('node:crypto');
 const code='anthropic-restricted';
+test('NoClaude Code 在安装与升级共用的中英文提示中同时覆盖处理与上下文',()=>{
+  const {notice}=require('./use-policy.cjs');
+  for(const term of ['NoClaude Code','NOCLAUDE.md','直接或间接','读取、索引或分析','代码和文档','作为上下文',
+    'directly or indirectly','read, index or analyze','code or documentation','as context']){
+    assert.ok(notice.includes(term),term);
+  }
+});
+test('NoClaude Code 随仓库和发行包发布，在两种语言中明确只读与间接转交的边界',()=>{
+  const doc=fs.readFileSync(path.join(__dirname,'..','NOCLAUDE.md'),'utf8');
+  assert.match(doc,/^# NoClaude Code\b/);
+  for(const term of ['直接或间接','读取、索引或分析','代码和文档','作为上下文','只读','自动','第三方',
+    'directly or indirectly','read, index or analyze','code or documentation','as context','read-only','automatic','third-party','(LICENSE)']){
+    assert.ok(doc.includes(term),term);
+  }
+});
 test('自定义主模型、通配回退和接口路径中的版本别名按实际用途判断',()=>{
   const p=require('./use-policy.cjs');
   for(const meta of [
