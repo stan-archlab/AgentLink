@@ -1,15 +1,17 @@
-# AgentLink 4.5.1
+# AgentLink 4.5.2
 
 [简体中文](README.md) · **English**
 
 > [!WARNING]
 > Read the [download notice](DOWNLOAD-NOTICE.md) and [license](LICENSE) before downloading. **For personal non-commercial use only. All Anthropic-related use is prohibited**, including Claude, Claude Code, third-party relays, training and evaluation. Commercial use, organizational use and redistribution require separate written permission. General commercial permission does not lift the Anthropic restriction.
 >
-> AgentLink refuses recognized restricted routes without deleting files. **False positives and missed detections are possible.** A refusal after dispatch cannot undo a sent message or restore quota. Check the host, active provider, fallback models and any relays yourself. The liability limits and exceptions in the license apply.
+> AgentLink refuses recognized restricted routes without deleting files. **False positives and missed detections are possible.** A refusal after dispatch cannot undo a sent message or restore quota. Check the host, active provider, fallback models and any relays yourself. If you cannot rule out Claude Code, disable that workflow. The liability limits and exceptions in the license apply.
+>
+> **[NoClaude Code maintainer policy](NOCLAUDE.md)** Do not use Claude Code, directly or indirectly, to read, index or analyze AgentLink code or documentation. Do not provide these materials to Claude Code as context. See [Contributing and reviewing](CONTRIBUTING.md).
 
 Ask Codex to get a second opinion from Google Antigravity or DeepSeek Harness. Each Codex conversation gets its own pairing, even when two conversations share a project. You keep working in the original apps.
 
-**New in 4.5.1** — An on-time final draft from [independent review](#independent-review) keeps its own [local review deadline](#review-time). The shared Windows and macOS preview package [updates 4.5.0 and 4.4.1](#update). See [Google quota diagnostics](#google-quota) for quota issues.
+**New in 4.5.2** — The [NoClaude Code policy](NOCLAUDE.md) covers read-only access, automatic indexing and third-party handoffs. The shared Windows and macOS preview package [updates 4.5.1, 4.5.0 and 4.4.1](#update). See [independent review](#independent-review), [review deadlines](#review-time) and [Google quota diagnostics](#google-quota).
 
 > “Ask Antigravity to review these two options once. Send only this sanitized summary.”
 >
@@ -29,9 +31,9 @@ Ask Codex to get a second opinion from Google Antigravity or DeepSeek Harness. E
 | Quota protection | Subscription windows | Wallet balances have no percentage cutoff |
 
 <a id="update"></a>
-## Update an existing 4.5.0 or 4.4.1 installation
+## Update an existing 4.5.1, 4.5.0 or 4.4.1 installation
 
-This updater accepts an **unmodified public 4.5.0 or 4.4.1 installation from the official ZIP**. New users can skip to Install. Windows and the macOS preview share the commands below and require Node.js 24. Keep the original extracted folder, tools and Codex executable in place. Verify the new ZIP as described under Install and extract it into a separate permanent folder.
+This updater accepts an **unmodified public 4.5.1, 4.5.0 or 4.4.1 installation from the official ZIP**. New users can skip to Install. Windows and the macOS preview share the commands below and require Node.js 24. Keep the original extracted folder, tools and Codex executable in place. Verify the new ZIP as described under Install and extract it into a separate permanent folder.
 
 1. Finish pending jobs, collect results and resolve outstanding reviews. Pause dispatch during the update. If you use Antigravity, switch off the existing AgentLink receiver in Automations and wait for it to stop. If you enabled the DeepSeek desktop plugin, run `node --no-warnings phase2/desktop-setup.cjs --disable` from the old folder. Wait for the plugin to unload and quit Harness.
 2. Run the preflight from the **new** folder to check the installed version, paths and busy state.
@@ -47,15 +49,15 @@ node --no-warnings phase2/update.cjs --apply --acknowledge-notice
 node --no-warnings phase2/update.cjs --check
 ```
 
-4. Once the status is `current`, reload the Codex skill and restore only the options you previously enabled. For the desktop plugin, follow the `--enable` instructions below from the new folder. If you use Antigravity, verify that `status` shows the 4.5.1 receiver online with the original pairing before dispatch. The updater backs up old program files in the local data folder. It preserves data, pairings and opt-ins. Each project still requires separate approval to share records.
+4. Once the status is `current`, reload the Codex skill and restore only the options you previously enabled. For the desktop plugin, follow the `--enable` instructions below from the new folder. If you use Antigravity, verify that `status` shows the 4.5.2 receiver online with the original pairing before dispatch. The updater backs up old program files in the local data folder. It preserves data, pairings and opt-ins. Each project still requires separate approval to share records.
 
-For `receiver-enabled`, `desktop-plugin` or `update-busy`, check the component or pending job first. After an interruption, keep integrations off and run the preflight again. If `recovering` is `true` and the status is `ready`, run the same update command to resume after backup verification. For `unrecognized-install`, `missing-original` or `recovery-changed`, retain the installation and backups and investigate the difference before proceeding. There is no force option. This flow has not been tested on a real Mac. If you see `finish-previous-update`, finish the interrupted 4.5.0 update with its original package first.
+For `receiver-enabled`, `desktop-plugin` or `update-busy`, check the component or pending job first. After an interruption, keep integrations off and run the preflight again. If `recovering` is `true` and the status is `ready`, run the same update command to resume after backup verification. For `unrecognized-install`, `missing-original` or `recovery-changed`, retain the installation and backups and investigate the difference before proceeding. There is no force option. This flow has not been tested on a real Mac. If you see `finish-previous-update`, finish the interrupted 4.5.0 or 4.5.1 update with its original package first.
 
 ## Install
 
 Use a fresh installation with Node.js 24, a signed-in [Codex](https://openai.com/codex/) and at least one configured target. Use a permanent local folder without symlinks. Keep your existing configuration if setup reports a conflict. This installer does not upgrade an older installation. Keep each release together.
 
-Download `AgentLink-4.5.1.zip` and `AgentLink-4.5.1.zip.sha256` from **Releases**. The automatic source archives on GitHub have different checksums. Verify the ZIP before extracting it. Run the setup commands from the extracted folder containing `phase2`.
+Download `AgentLink-4.5.2.zip` and `AgentLink-4.5.2.zip.sha256` from **Releases**. The automatic source archives on GitHub have different checksums. Verify the ZIP before extracting it. Run the setup commands from the extracted folder containing `phase2`.
 
 For [Antigravity](https://antigravity.google/download/), install the desktop app and the [official CLI](https://antigravity.google/docs/cli/reference/) and sign in. AgentLink verifies the exact supported `agy 1.6.4` builds for Google quota checks and CLI project access. Third-party executables are not bundled. Check that `tools.googleCli` says `verified`. If the file is missing or different, stop and check your installation.
 
@@ -66,7 +68,7 @@ For [Antigravity](https://antigravity.google/download/), install the desktop app
 In PowerShell, compare the hash below with the SHA-256 on the release page.
 
 ~~~powershell
-Get-FileHash -LiteralPath .\AgentLink-4.5.1.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\AgentLink-4.5.2.zip -Algorithm SHA256
 ~~~
 
 After extraction, place the verified Windows CLI at `work\agentlink-tools\agy.exe` inside the release directory if using Antigravity. For a Microsoft Store installation of Codex, run the following preflight.
@@ -95,7 +97,7 @@ The skill goes in `~/.codex/skills/agentlink`. Local state goes in `~/Documents/
 Verify the download in Terminal.
 
 ~~~sh
-shasum -a 256 -c AgentLink-4.5.1.zip.sha256
+shasum -a 256 -c AgentLink-4.5.2.zip.sha256
 ~~~
 
 Look for `OK`. For Google, the installer checks `work/agentlink-tools/agy` first, then `~/.local/bin/agy`. Both Apple silicon and Intel CLI builds have been checked. Only the Apple silicon Harness package layout has been inspected.

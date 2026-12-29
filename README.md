@@ -1,4 +1,4 @@
-# AgentLink 4.5.1
+# AgentLink 4.5.2
 
 **简体中文** · [English](README.en.md)
 
@@ -6,12 +6,14 @@
 > **下载前请读 [使用限制与风险](DOWNLOAD-NOTICE.md) 和 [许可全文](LICENSE)。仅限个人非商业使用，禁止一切与 Anthropic 相关的使用。**  
 > 包括 Claude、Claude Code、第三方转接、训练及评测。识别到受限路径时拒绝操作或拒收结果，不会删除文件。**可能误判或漏判。权利人及贡献者在法律允许的范围内不对由此产生的损失承担责任。**  
 > **Before downloading, read the [notice](DOWNLOAD-NOTICE.md) and [license](LICENSE). Personal non-commercial use only. All Anthropic-related use is prohibited**, including Claude, Claude Code, third-party relays, training and evaluation. AgentLink refuses detected uses without deleting files. False positives and missed detections are possible. The rights holders and contributors disclaim liability for resulting losses to the extent permitted by law.
+>
+> **[NoClaude Code 维护者政策](NOCLAUDE.md)**　禁止直接或间接使用 Claude Code 读取、索引或分析 AgentLink 的代码和文档。禁止将这些材料作为上下文提供给 Claude Code。见[贡献与审阅指南](CONTRIBUTING.md)。
 
 在 Codex 里点名反重力（Google Antigravity）或 DeepSeek Harness，让它们在自己的会话里参与协作。开启候选交付后，反重力还可以独立编写代码、补丁、测试和文档。Codex 负责分工、验收和整合。每个项目按真实目录匹配，每条来源聊天独立配对。
 
 **Windows 本地试用版和 [macOS 预览版](#macos) 共用一个安装包。** 商业、组织使用和再分发需另行取得书面授权。一般商用授权不解除 Anthropic 禁令。软件包只含通用源码、说明和离线示例。每个人使用自己的账号和额度。
 
-**4.5.1 更新**　[独立查证](#independent-review)按时交稿后，主方可以继续复核这一份成品。查看[复核期限](#review-time)、[从 4.5.0 或 4.4.1 升级](#update)或[额度排障示例](#google-quota)。
+**4.5.2 更新**　[NoClaude Code](NOCLAUDE.md) 明确了只读访问、自动索引和第三方转交的限制。可[从 4.5.1、4.5.0 或 4.4.1 升级](#update)。另见[独立查证](#independent-review)、[复核期限](#review-time)和[额度排障示例](#google-quota)。
 
 | 功能 | 反重力 | DeepSeek Harness |
 | --- | --- | --- |
@@ -29,9 +31,9 @@
 
 ### 开始前确认实际模型
 
-4.5.1 延续对 Claude 系列模型别名、第三方上游服务和回退模型的检查，并识别 macOS 上明确的相关应用路径。其他模型可按原有接入条件使用。聊天正文里提到 Claude、电脑上另装了相关应用或模型列表里出现该选项，都不会单独触发拦截。当前进程继承的宿主和路由环境变量可能触发判断，请核实自己的活动配置。
+4.5.2 延续对 Claude 系列模型别名、第三方上游服务和回退模型的检查，并识别 macOS 上明确的相关应用路径。其他模型可按原有接入条件使用。聊天正文里提到 Claude、电脑上另装了相关应用或模型列表里出现该选项，都不会单独触发拦截。当前进程继承的宿主和路由环境变量可能触发判断，请核实自己的活动配置。
 
-从 Releases 下载 `AgentLink-4.5.1.zip` 和 `AgentLink-4.5.1.zip.sha256` 到同一目录。Windows 用 `Get-FileHash -LiteralPath .\AgentLink-4.5.1.zip -Algorithm SHA256` 核对下载页摘要。macOS 用 `shasum -a 256 -c AgentLink-4.5.1.zip.sha256`，确认 ZIP 显示 `OK`。GitHub 自动生成的源码归档摘要不同。
+从 Releases 下载 `AgentLink-4.5.2.zip` 和 `AgentLink-4.5.2.zip.sha256` 到同一目录。Windows 用 `Get-FileHash -LiteralPath .\AgentLink-4.5.2.zip -Algorithm SHA256` 核对下载页摘要。macOS 用 `shasum -a 256 -c AgentLink-4.5.2.zip.sha256`，确认 ZIP 显示 `OK`。GitHub 自动生成的源码归档摘要不同。
 
 请使用同一版本的完整文件。安装器和已装组件加载 `use-policy.cjs` 时会核对文件内容。文件缺失、被替换或版本不匹配会返回 `policy-integrity`。请暂停操作，保留项目、配对和配置，核对发行包。下载新版不会自动更新已装的客户端、收发组件或插件。`status.version` 只表示当前客户端版本。安装器只面向全新安装，请勿混装或覆盖旧目录。
 
@@ -41,12 +43,12 @@
 
 AgentLink 在本地检查明确的宿主与路由标识，例如 Claude Code 的启动标志、模型名及服务端点。它也会检查可用的来源和目标会话元数据、CLI 初始化信息及 Harness 所选模型。仅在正文提及某个产品不会触发识别。许可检查不会上传检测数据，也不会为识别模型而读取密钥内容。
 
-反重力新会话、自动选模和部分转接可能不预先提供真实模型。未知路由仍可继续，使用者须自行确认实际用途合规。若交题后才发现受限标识，拒收结果也无法撤回已经发出的内容或额度。出现 `anthropic-restricted` 请先停止派发，核对当前宿主和服务方，不要重发。误判时保留原配对和文件，确认符合许可后可继续使用。即使命中限制，你仍可取消任务、关闭自动分工、候选交付和静默唤醒，或停用桌面插件。
+反重力新会话、自动选模和部分转接可能不预先提供真实模型。程序可能放行未识别的路由。请先核实实际服务方，无法排除 Claude Code 参与时，停用该流程。若交题后才发现受限标识，拒收结果也无法撤回已经发出的内容或额度。出现 `anthropic-restricted` 请先停止派发，核对当前宿主和服务方，不要重发。误判时保留原配对和文件，确认符合许可后可继续使用。即使命中限制，你仍可取消任务、关闭自动分工、候选交付和静默唤醒，或停用桌面插件。
 
 <a id="update"></a>
-## 已安装 4.5.0 或 4.4.1 的用户如何更新
+## 已安装 4.5.1、4.5.0 或 4.4.1 的用户如何更新
 
-仅适用于使用官方 ZIP 安装、脚本未修改的 **4.5.0 或 4.4.1 公开版**。首次使用请跳到下方安装步骤。Windows 和 macOS 预览版用相同命令，需 Node.js 24。保留原解压目录、原有工具和 Codex 可执行文件，把已校验的新版 ZIP 解压到另一个固定目录。
+仅适用于使用官方 ZIP 安装、脚本未修改的 **4.5.1、4.5.0 或 4.4.1 公开版**。首次使用请跳到下方安装步骤。Windows 和 macOS 预览版用相同命令，需 Node.js 24。保留原解压目录、原有工具和 Codex 可执行文件，把已校验的新版 ZIP 解压到另一个固定目录。
 
 1. 先完成任务、取件和验收。更新期间暂停派单。若用反重力，请先在「自动化」关闭已有的 AgentLink 收发，等它停止。若启用了 DeepSeek 桌面插件，在旧版解压目录执行 `node --no-warnings phase2/desktop-setup.cjs --disable`，等插件卸载后退出 Harness。
 2. 在**新版解压目录**预检。它会检查安装版本、目录和占用情况。
@@ -62,9 +64,9 @@ node --no-warnings phase2/update.cjs --apply --acknowledge-notice
 node --no-warnings phase2/update.cjs --check
 ```
 
-4. 看到 `current` 后，重新载入 Codex 技能，只恢复此前启用的收发选项。若原来用了桌面插件，在新版目录按下文说明用 `--enable` 恢复。若使用反重力，请在原配对检查 `status`，确认 4.5.1 收发在线再派单。更新只替换程序和技能文件，在本机数据目录保留旧代码备份。配对、数据、权限和开关沿用原设置，任何项目的原件共享仍需本人另行批准。
+4. 看到 `current` 后，重新载入 Codex 技能，只恢复此前启用的收发选项。若原来用了桌面插件，在新版目录按下文说明用 `--enable` 恢复。若使用反重力，请在原配对检查 `status`，确认 4.5.2 收发在线再派单。更新只替换程序和技能文件，在本机数据目录保留旧代码备份。配对、数据、权限和开关沿用原设置，任何项目的原件共享仍需本人另行批准。
 
-遇到 `receiver-enabled`、`desktop-plugin` 或 `update-busy`，先查清正在运行的组件或任务。中断后保持停用，重新预检。若出现 `recovering` 为 `true` 且状态为 `ready`，可用上述更新命令从校验过的备份继续。若出现 `unrecognized-install`、`missing-original` 或 `recovery-changed`，保留现场、备份和原目录，先核对版本及变更，不强制覆盖。macOS 的上述流程尚无实机验证。若出现 `finish-previous-update`，先用上次的发行包完成中断的 4.5.0 更新。
+遇到 `receiver-enabled`、`desktop-plugin` 或 `update-busy`，先查清正在运行的组件或任务。中断后保持停用，重新预检。若出现 `recovering` 为 `true` 且状态为 `ready`，可用上述更新命令从校验过的备份继续。若出现 `unrecognized-install`、`missing-original` 或 `recovery-changed`，保留现场、备份和原目录，先核对版本及变更，不强制覆盖。macOS 的上述流程尚无实机验证。若出现 `finish-previous-update`，先用原来的目标版本发行包完成中断的 4.5.0 或 4.5.1 更新。
 
 ## 安装
 
