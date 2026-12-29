@@ -1,4 +1,4 @@
-# AgentLink 4.5.2 下载前须知 · Before you download
+# AgentLink 4.5.3 下载前须知 · Before you download
 
 > [!WARNING]
 > **仅限个人非商业使用。禁止一切与 Anthropic 相关的使用。**  
@@ -14,6 +14,8 @@
 
 默认关闭。只有你确认本项目的具体版本、资料和接收方式之后，反重力才能在这些原件里自行选页。SHA-256 用于检查文件变化，不能鉴别作者或替代人工查密。原文页、清单别名、摘要和获批进度可能进入 Google 原生会话。桌面方式还会经过本机进程参数。用 `scope-revoke` 撤回未来查阅，已发内容无法收回。请勿分享私人聊天、凭据、原始日志、存档或无权提供的材料。
 
+**程序更新与联网**　已收录的反重力 1.6.4 和 1.6.5 在本地验证。未收录的程序可能触发一次匿名请求，向固定 Google 官方地址查询当前平台的版本清单。Google 可见 IP 和平台。请求不上传本地摘要、项目、路径、账号或会话，不下载或安装软件。macOS 新版还需同目录官方原包。Windows 商店版 Codex 更新后仅在本机核验同系列较新程序，不改配对。
+
 ## 哪些使用被禁止
 
 - Anthropic 及其关联方使用，或由他人代办、为其利益使用。
@@ -24,7 +26,7 @@
 
 ## 识别、误判与责任限制
 
-4.5.2 保留对可见模型别名、上游服务和回退路径的检查，并识别明确的 macOS 相关应用目录。macOS 为预览版，尚未通过实机联调。其他模型仍按现有接入条件使用。仅在聊天里提及某个名称或列出可选模型不会单独触发拦截。
+4.5.3 保留对可见模型别名、上游服务和回退路径的检查，并识别明确的 macOS 相关应用目录。macOS 为预览版，尚未通过实机联调。其他模型仍按现有接入条件使用。仅在聊天里提及某个名称或列出可选模型不会单独触发拦截。
 
 请核对发行附件的 SHA-256。加载 `use-policy.cjs` 时发现内容变化、版本不符或缺失，官方入口会返回 `policy-integrity` 并停止当前操作。请保留个人数据，重新核对原始发行包。本地检查无法约束重写整个客户端的人。许可第三条同样适用于为受限用途改写或移除检查的行为。
 
@@ -40,7 +42,9 @@
 
 **Independent review starts off.** After you approve exact project records, versions and transport, selected pages, aliases, digests and approved progress may reach Google and remain in a native conversation. Desktop delivery also uses local process arguments. SHA-256 detects changes without proving authorship or privacy. Inspect records before approval. Use `scope-revoke` to stop future reads. Delivered information cannot be recalled. Exclude private conversations, credentials, raw logs, saves and anything you lack permission to share.
 
-Version 4.5.2 checks visible model aliases, upstream providers, fallback routes and explicit macOS app paths. The macOS preview has not been tested on a real Mac. Mentioning a name in chat or listing an available model alone does not trigger a refusal. Other models remain subject to the normal requirements for each client.
+**Updates and network use.** Known Antigravity builds 1.6.4 and 1.6.5 are verified locally. Unrecognized builds may trigger an anonymous request to a fixed Google endpoint for the current platform manifest. Google can see the IP and platform. The request sends no local digests, project data, paths, account or conversation. No program is downloaded or installed. New Mac builds also require the official archive next to the executable. Windows Store Codex relocation is verified locally without changing the pairing.
+
+Version 4.5.3 checks visible model aliases, upstream providers, fallback routes and explicit macOS app paths. The macOS preview has not been tested on a real Mac. Mentioning a name in chat or listing an available model alone does not trigger a refusal. Other models remain subject to the normal requirements for each client.
 
 Compare the release asset with the SHA-256 on its download page. An absent, modified or mismatched `use-policy.cjs` file causes official entry points to stop the operation with `policy-integrity`. Preserve personal data and check the original package. A local check cannot detect every rewrite of a client. Section 3 also prohibits removing or evading checks to carry out or facilitate prohibited use.
 

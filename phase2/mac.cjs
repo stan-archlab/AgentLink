@@ -33,9 +33,11 @@ function codexPath(home,explicit){
     path.basename(file)==='codex'&&executable(file),'invalid-codex');
   return fs.realpathSync.native(file);
 }
-// SHA-512 of the two unpacked Google Antigravity CLI 1.6.4 Mach-O
+// SHA-512 of the unpacked Google Antigravity CLI 1.6.4 and 1.6.5 Mach-O
 // executables, after verifying the matching official archive manifests.
 const trustedCli=Object.freeze({
+  314652944:'5ZfBZZ8r/aLYBrPT4Lfx4xrAStivx1PQKNlzLwmPO9WQb9tJ0mpWY12GxxR4borkTgNoQwHASxbuTMUKzC1nbQ==',
+  330301808:'25OA8A2Kfy8gDDMRxdXa/lr6vGM5mRx5aBAyowaXbFW1ZU8mcUTQUbFVvpbGFou26lSJYEO967GpXZSlA3lOAw==',
   315470000:'+G/bAItgS78EaWzcW3gHQWVCXsbbSXfKOqGudB22pcjllZsfcn/Cf+W0Cdm7LSzoaOGLt2L1H1m4jwG7wrybrA==',
   331032816:'kbajkB6ANEIaKk0SRB/pNK3v4eiunWeXWw9mUOVz5GWNNFvLOzxi1fOCAfbjtNHfQ9nWm5Qs3qaz73LCMvFtCQ=='
 });

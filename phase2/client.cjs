@@ -2,6 +2,7 @@
 const policy=require('./routing.cjs').policy;
 const {openStore}=require('./store.cjs');
 const sleep=require('node:timers/promises').setTimeout;
+const {refreshWaitMs}=require('./quota.cjs');
 const active=new Set(['pending','sending','sent']);
 const fs=require('node:fs'), path=require('node:path');
 const arity={status:0,projects:0,'pair-plan':[1,2],alias:4,inspect:0,quota:0,'codex-quota':0,configure:1,location:[3,4],create:[2,3],bind:3,verify:3,
@@ -73,7 +74,7 @@ async function main(){
       const receiver=!!config.exe&&store.online();
       if(receiver){
         const token=store.meter.requestCodex();
-        while(store.meter.codexDone()<token&&Date.now()-started<30000&&store.online())await sleep(250);
+        while(store.meter.codexDone()<token&&Date.now()-started<refreshWaitMs&&store.online())await sleep(250);
         completed=store.meter.codexDone()>=token;
       }else{
         const data=await require('./readers.cjs').readCodex(config);
@@ -265,7 +266,7 @@ async function main(){
     }
     if(op==='quota'){
       const token=store.online()?store.meter.request():null;
-      const deadline=Date.now()+30000;
+      const deadline=Date.now()+refreshWaitMs;
       let result=store.meter.view();
       while(token&&result.done<token&&Date.now()<deadline){
         await sleep(500);result=store.meter.view();

@@ -3,7 +3,7 @@ name: agentlink
 description: Codex 与反重力（Gemini、Antigravity）或 DeepSeek Harness（DeepSeek、DS、深度求索）按项目和会话配对。管理项目分工、进度、交接、独立查证与纠偏、自主协作、候选交付、唤醒、额度、讨论、回执和测试。拆解复杂任务时优先评估让反重力独立交付小模块、补丁、单测或文档，也可派可信的离线 Node 单测、独立复核和讨论。即使用户没点名也可先本机判断。仅限用户明确开启、已配对且能可靠脱敏的任务。简单工作、敏感内容、只问可行性或用户要求本地处理时不自主外发。
 ---
 
-# AgentLink 4.5.2
+# AgentLink 4.5.3
 
 仅限个人非商业使用。禁止与任何 Anthropic 相关主体、产品或服务配合使用，包括 Claude、Claude Code、第三方转接、训练和评测。先核实实际宿主、目标模型及回退路径。遇到 `anthropic-restricted` 就停止派发，告知用户核对配置，不自动重试、不换通道、不移除限制。未识别不代表允许使用。检查可能误判或漏判，已派发的内容和额度可能无法撤回。请参阅下载包中的 DOWNLOAD-NOTICE.md 和 LICENSE。
 
@@ -31,11 +31,13 @@ node --no-warnings "$client" status
 - 每次启动协作、准备继续实质工作或切换阶段时先核对 Codex 真实订阅窗口。可用 `codex-quota` 直接读当前 Codex，反重力无需在线。已从宿主取得的最新额度也要遵守。不要以提示开关、套餐名称、X 预告或价格推算额度。
 - 实际返回的任一 5 小时或周窗口剩余 ≤2% 即暂停对应订阅，包括正好 2% 和关闭提醒的窗口。看到 `codex-paused`、`quota.codex.paused=true` 或 `workload.mode=paused` 时，先安全保存进度并告知受限窗口与预计恢复时间，暂停 Codex 新工作、讨论、代派与自动接话。这个规则优先于留在本地继续做。反重力 `antigravity-paused` 只暂停该组，不阻止有余量的 Codex 继续本地工作。余额或赠金类助手无百分比下限，仍按既有授权处理。
 - 只读状态、取消和收取在途任务结果仍可用。不会强杀在途任务，不能控制客户端之外的原生请求。后续继续时先用 `quota` 或 `codex-quota` 刷新。原来触线的每个窗口都须有更新且大于 2% 的有效读数。缺失、超时、时钟到点和旧回包均不得解锁。恢复后重新评估新工作，绝不重放旧任务。
-- 额度样本有效 90 秒。自主咨询、候选交付、已审测试和自主追问若在正式入队前只剩 15 秒有效期或读数已过期，客户端会按需先查一次，最多等 30 秒。只等待原进程，不重发。返回 `refresh-quota` 表示缺少可用读数，`auto-quota` 表示已知余额不足以自主派发，`dispatch-changed` 表示等待期间任务或配对变化。未产生任务号时也不要自动重试或改走手动。
+- 额度样本有效 90 秒。自主咨询、候选交付、已审测试和自主追问若在正式入队前只剩 15 秒有效期或读数已过期，客户端会按需先查一次，最多等 45 秒（含工具校验）。只等待原进程，不重发。返回 `refresh-quota` 表示缺少可用读数，`auto-quota` 表示已知余额不足以自主派发，`dispatch-changed` 表示等待期间任务或配对变化。未产生任务号时也不要自动重试或改走手动。
 - 多个聊天同时查额度时，共享同类未完成的查询，不共享任务或授权。`quota` 的 `refreshState` 表示客户端等到了收发组件回应（`completed`）、等待超时（`timeout`）或离线（`offline`）。`refreshed=true` 只代表组件已回应。还要看两端各自的 `reading`，其中 `ok` 表示有可用读数，`timeout` 为已确认的查额超时，`expired` 为样本过期，`incomplete` 为缺失窗口，`unavailable` 为没有可用结果。只有明确的超时才报告超时。暂停和派发仍按实际窗口、`paused` 和 `decide` 判定，失败不补发。
 
 - 判断 Google 查额故障时，用 `status.online` 看收发组件当前是否在线，再看 `quota.google.reading`、`reason` 和 `durationMs`。此处的耗时只计 Google 读取过程。`network-eof` 表示连接提前结束，`network-error` 表示连接被重置、拒绝等网络错误，二者都无法确定在哪一端断开。`cli-timeout` 是本机命令超时，`request-timeout` 是查额请求明确报告超时，`service-unavailable` 表示本次请求返回不可用。不能把遥测退出超时、空读数或等待较久推断为额度耗尽或服务离线。
 - `quota.checked` 是整轮采样结束时间。整次 Google 取数失败、没有取得样本时，`quota.google.checked` 为空。组或窗口不全、样本过期时可能仍有采样时间，应核对 `reading` 与实际窗口。`quota.google.lastFailure` 仅保留最近一次未取得 Google 读数的原因、采样结束时间和已知耗时，恢复后仍可查看。以当前 `reading` 为准，历史失败不触发重试，不用于派单或解除暂停。
+- 4.5.3 自动核对新版工具。Codex 原商店路径失效时仅接受同系列、同架构、签名有效的更新，查额和排队通知共用，原配对不变。自定义路径不自动更换。查看 `quota.codex.reason`，`codex-store-unverified` 需核对商店安装与签名，`codex-missing` 需核对原程序，`codex-unavailable` 表示未读到有效响应。
+- 反重力已内置 1.6.4 和 1.6.5 的文件摘要。未收录版本仅可通过固定 Google 官方清单核对，不安装软件。Windows 还要验证 Google LLC 签名。macOS 遇 `cli-archive-required`，在 `agy` 同目录核对 Node 对应架构的 `cli_mac_arm64.tar.gz` 或 `cli_mac_x64.tar.gz` 官方原包。遇到 `cli-manifest-unavailable` 检查清单连通性，`cli-unverified` 检查来源和完整性。不要靠改名、替换摘要或跳过检查恢复派发。查额失败沿用原有暂停、刷新和防重发规则。
 
 ## 先识别目标和是否允许唤醒
 

@@ -1,6 +1,7 @@
 'use strict';
 const {policy,assess,codexView,pausePct,sampleTtl,googleIssue}=require('./quota.cjs');
 const news=require('./x-news.cjs');
+const codexIssue=issue=>['timeout','codex-store-unverified','codex-missing','codex-unavailable'].includes(issue)?issue:'unknown';
 const ranks=['normal','notice','low','critical','empty'];
 const duration=ms=>Number.isSafeInteger(ms)&&ms>=0&&ms<=3600000?ms:null;
 function lastFailure(event){
@@ -102,7 +103,7 @@ function meter(db,now=Date.now,onPause=()=>{}){
         v.reason=!data&&r.checked!=null?googleIssue(s.issues?.google):null;
         v.durationMs=duration(s.googleDurationMs);
         v.lastFailure=lastFailure(s.lastGoogleFailure);
-      }
+      }else v.reason=!data&&s.issues?.codex?codexIssue(s.issues.codex):null;
       if(!data)v.reading=['timeout','cli-timeout','request-timeout'].includes(s.issues?.[key])?'timeout':'unavailable';
       else if(at-data.at>sampleTtl||v.missing.some(w=>data[v.group]?.[w]?.reset!=null&&data[v.group][w].reset<=at))v.reading='expired';
       else v.reading=v.missing.length||!Object.values(v.windows).some(b=>b.pct!==null)?'incomplete':'ok';
@@ -174,7 +175,7 @@ function meter(db,now=Date.now,onPause=()=>{}){
       // read never renews the Google timestamp or overwrites this history.
       const lastGoogleFailure=!keepGoogle&&!google?{at,reason:issues.google,durationMs:googleDurationMs}:
         lastFailure(previous.lastGoogleFailure);
-      if(!codex&&snapshot.issues?.codex==='timeout')issues.codex='timeout';
+      if(!codex&&snapshot.issues?.codex)issues.codex=codexIssue(snapshot.issues.codex);
       const plan=codex?.plan&&codex.plan!=='unknown'?codex.plan:r.lastPlan;
       const planChange=plan&&r.lastPlan&&plan!==r.lastPlan?{from:r.lastPlan,to:plan,at}:null;
       if(planChange){

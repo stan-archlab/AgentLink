@@ -1,4 +1,4 @@
-# AgentLink 4.5.2
+# AgentLink 4.5.3
 
 [简体中文](README.md) · **English**
 
@@ -11,7 +11,7 @@
 
 Ask Codex to get a second opinion from Google Antigravity or DeepSeek Harness. Each Codex conversation gets its own pairing, even when two conversations share a project. You keep working in the original apps.
 
-**New in 4.5.2** — The [NoClaude Code policy](NOCLAUDE.md) covers read-only access, automatic indexing and third-party handoffs. The shared Windows and macOS preview package [updates 4.5.1, 4.5.0 and 4.4.1](#update). See [independent review](#independent-review), [review deadlines](#review-time) and [Google quota diagnostics](#google-quota).
+**New in 4.5.3** — Quota checks recover after supported Antigravity CLI and Codex Store updates. The [NoClaude Code policy](NOCLAUDE.md) covers read-only access, automatic indexing and third-party handoffs. The shared Windows and macOS preview package [updates 4.5.2, 4.5.1, 4.5.0 and 4.4.1](#update). See [independent review](#independent-review), [review deadlines](#review-time) and [Google quota diagnostics](#google-quota).
 
 > “Ask Antigravity to review these two options once. Send only this sanitized summary.”
 >
@@ -31,9 +31,9 @@ Ask Codex to get a second opinion from Google Antigravity or DeepSeek Harness. E
 | Quota protection | Subscription windows | Wallet balances have no percentage cutoff |
 
 <a id="update"></a>
-## Update an existing 4.5.1, 4.5.0 or 4.4.1 installation
+## Update an existing 4.5.2, 4.5.1, 4.5.0 or 4.4.1 installation
 
-This updater accepts an **unmodified public 4.5.1, 4.5.0 or 4.4.1 installation from the official ZIP**. New users can skip to Install. Windows and the macOS preview share the commands below and require Node.js 24. Keep the original extracted folder, tools and Codex executable in place. Verify the new ZIP as described under Install and extract it into a separate permanent folder.
+This updater accepts an **unmodified public 4.5.2, 4.5.1, 4.5.0 or 4.4.1 installation from the official ZIP**. New users can skip to Install. Windows and the macOS preview share the commands below and require Node.js 24. Keep the original extracted folder, tools and Codex installation. Verify the new ZIP as described under Install and extract it into a separate permanent folder.
 
 1. Finish pending jobs, collect results and resolve outstanding reviews. Pause dispatch during the update. If you use Antigravity, switch off the existing AgentLink receiver in Automations and wait for it to stop. If you enabled the DeepSeek desktop plugin, run `node --no-warnings phase2/desktop-setup.cjs --disable` from the old folder. Wait for the plugin to unload and quit Harness.
 2. Run the preflight from the **new** folder to check the installed version, paths and busy state.
@@ -49,17 +49,35 @@ node --no-warnings phase2/update.cjs --apply --acknowledge-notice
 node --no-warnings phase2/update.cjs --check
 ```
 
-4. Once the status is `current`, reload the Codex skill and restore only the options you previously enabled. For the desktop plugin, follow the `--enable` instructions below from the new folder. If you use Antigravity, verify that `status` shows the 4.5.2 receiver online with the original pairing before dispatch. The updater backs up old program files in the local data folder. It preserves data, pairings and opt-ins. Each project still requires separate approval to share records.
+4. Once the status is `current`, reload the Codex skill and restore only the options you previously enabled. For the desktop plugin, follow the `--enable` instructions below from the new folder. If you use Antigravity, verify that `status` shows the 4.5.3 receiver online with the original pairing before dispatch. The updater backs up old program files in the local data folder. It preserves data, pairings and opt-ins. Each project still requires separate approval to share records.
 
-For `receiver-enabled`, `desktop-plugin` or `update-busy`, check the component or pending job first. After an interruption, keep integrations off and run the preflight again. If `recovering` is `true` and the status is `ready`, run the same update command to resume after backup verification. For `unrecognized-install`, `missing-original` or `recovery-changed`, retain the installation and backups and investigate the difference before proceeding. There is no force option. This flow has not been tested on a real Mac. If you see `finish-previous-update`, finish the interrupted 4.5.0 or 4.5.1 update with its original package first.
+For `receiver-enabled`, `desktop-plugin` or `update-busy`, check the component or pending job first. After an interruption, keep integrations off and run the preflight again. If `recovering` is `true` and the status is `ready`, run the same update command to resume after backup verification. For `unrecognized-install`, `missing-original` or `recovery-changed`, retain the installation and backups and investigate the difference before proceeding. There is no force option. This flow has not been tested on a real Mac. If you see `finish-previous-update`, finish the interrupted 4.5.0, 4.5.1 or 4.5.2 update with its original package first.
+
+If a previous upgrade was interrupted and the old Store path disappeared, its updater may report `missing-original`. Keep the original installation, backups and pending marker. Restore the original installation or contact the maintainer before proceeding. Never delete the marker or mix releases. On a write failure the new updater attempts to undo just the changes made during that run. For `manual-restore-required`, leave integrations off, retain the backup and verify the affected files before restoring them. There is no one-click downgrade.
+
+### The receiver is online but work stops after an update
+
+| Status | What it confirms | Next step |
+| --- | --- | --- |
+| Online | The receiver reported a recent heartbeat. | Check this chat’s pairing and switches. |
+| Quota unknown | No valid reading is available. The remaining quota is unknown. | Check quota once and wait for a valid reading. Keep any active pause in place. |
+| Received, pending review | A candidate arrived. | Wait for review. Do not dispatch it again. |
+| Adopted | The primary assistant reviewed and recorded the result. | For actual test or release results, check the execution receipt or release record. |
+
+`quota` and the pre-queue refresh each wait up to 45 seconds. Within a process, a verified file can be reused. Each launch rechecks the file for changes. In `status`, check the original pairing, receiver version and switches. If you see `refresh-quota`, run `quota` once and check both `quota.google.reason` and `quota.codex.reason`. When both providers have fresh readings, use `decide` for the current task. Do not replay old requests. The 2% pause still applies to every subscription window.
+
+- **Windows Store builds of Codex**. When the old path disappears, quota checks, source checks, reply notifications and upgrade checks can locate a newer Store installation in the same package family and architecture. AgentLink checks package status and the OpenAI signature and keeps your original pairing. For `codex-store-unverified`, check the current user's Store installation. Custom paths stay fixed. `codex-missing` means the executable was missing. `codex-unavailable` means no usable response arrived.
+- **Antigravity**. AgentLink includes file digests for 1.6.4 and 1.6.5 on Windows x64 and both Mac architectures. Only an unrecognized build can trigger an anonymous request for the platform manifest at a fixed Google endpoint. The request sends no local paths, project data, conversations, credentials or local digests. Google can see the source IP and platform. The reader limits the response to 4 KiB and follows no redirects. It never downloads or installs a program. Only the current manifest release newer than 1.6.5 is eligible. Windows x64 also requires a valid Google LLC signature.
+- **macOS preview**. Google publishes archive digests. The official installer may discard its temporary download. For an unrecognized version, obtain the matching original archive separately and place it next to `agy`. Use `cli_mac_arm64.tar.gz` on Apple silicon or `cli_mac_x64.tar.gz` on Intel, matching the Node architecture. AgentLink verifies the archive and compares its single file with the installed program without extracting to disk. Known builds need no archive.
+- A failed preflight shows `tools.googleCli=unverified`. If `tools.googleCliIssue` is present, `cli-archive-required` means the Mac archive is missing. `cli-manifest-unavailable` means the official manifest could not be read. For a quota request, `quota.google.reason=cli-unverified` means verification failed. Use an official supported file and retain backups. Keep all checks enabled.
 
 ## Install
 
 Use a fresh installation with Node.js 24, a signed-in [Codex](https://openai.com/codex/) and at least one configured target. Use a permanent local folder without symlinks. Keep your existing configuration if setup reports a conflict. This installer does not upgrade an older installation. Keep each release together.
 
-Download `AgentLink-4.5.2.zip` and `AgentLink-4.5.2.zip.sha256` from **Releases**. The automatic source archives on GitHub have different checksums. Verify the ZIP before extracting it. Run the setup commands from the extracted folder containing `phase2`.
+Download `AgentLink-4.5.3.zip` and `AgentLink-4.5.3.zip.sha256` from **Releases**. The automatic source archives on GitHub have different checksums. Verify the ZIP before extracting it. Run the setup commands from the extracted folder containing `phase2`.
 
-For [Antigravity](https://antigravity.google/download/), install the desktop app and the [official CLI](https://antigravity.google/docs/cli/reference/) and sign in. AgentLink verifies the exact supported `agy 1.6.4` builds for Google quota checks and CLI project access. Third-party executables are not bundled. Check that `tools.googleCli` says `verified`. If the file is missing or different, stop and check your installation.
+For [Antigravity](https://antigravity.google/download/), install the desktop app and the [official CLI](https://antigravity.google/docs/cli/reference/) and sign in. AgentLink verifies `agy 1.6.4`, `1.6.5` and eligible newer builds using SHA-512 for Google quota checks and CLI project access. Third-party executables are not bundled. Check that `tools.googleCli` says `verified`. If the file is missing or fails verification, stop and check your installation.
 
 **DeepSeek only** — omit `--with-antigravity` from both the check and the install commands. Open [DeepSeek Harness](https://www.deepseek.com/en/download/) once and configure its provider. You can skip the Google CLI and receiver steps.
 
@@ -68,7 +86,7 @@ For [Antigravity](https://antigravity.google/download/), install the desktop app
 In PowerShell, compare the hash below with the SHA-256 on the release page.
 
 ~~~powershell
-Get-FileHash -LiteralPath .\AgentLink-4.5.2.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\AgentLink-4.5.3.zip -Algorithm SHA256
 ~~~
 
 After extraction, place the verified Windows CLI at `work\agentlink-tools\agy.exe` inside the release directory if using Antigravity. For a Microsoft Store installation of Codex, run the following preflight.
@@ -97,7 +115,7 @@ The skill goes in `~/.codex/skills/agentlink`. Local state goes in `~/Documents/
 Verify the download in Terminal.
 
 ~~~sh
-shasum -a 256 -c AgentLink-4.5.2.zip.sha256
+shasum -a 256 -c AgentLink-4.5.3.zip.sha256
 ~~~
 
 Look for `OK`. For Google, the installer checks `work/agentlink-tools/agy` first, then `~/.local/bin/agy`. Both Apple silicon and Intel CLI builds have been checked. Only the Apple silicon Harness package layout has been inspected.
@@ -197,7 +215,7 @@ AgentLink uses the accounts and routes you configure with each provider. Provide
 - **2% or less in any reported subscription window pauses that subscription**, including a window whose usual reminder is disabled. Codex reaching the floor stops new collaboration and delegation. Only the selected Google group pauses when its quota alone reaches the floor. Wallet balances and promotional credit have no percentage conversion.
 - Each affected window needs a newer valid reading above 2% to resume. A reset time, a social post and a missing reading cannot clear a pause. In-flight requests may still finish. Blocked tasks are never replayed automatically.
 - Reminders and extra delegation have separate thresholds. For example, you can ask for a reminder at 10% and extra work for Antigravity only below 10%, subject to its reserve and your permissions. Extra delegation is optional and off by default.
-- Eligible concurrent requests can share a quota read. Pairings, messages and permissions stay separate. A sample is valid for 90 seconds. If a previous usable sample has expired or has 15 seconds or less left, an eligible autonomous request can refresh once before entering the queue. It waits up to 30 seconds and checks the pairing, permissions and limits again.
+- Eligible concurrent requests can share a quota read. Pairings, messages and permissions stay separate. A sample is valid for 90 seconds. If a previous usable sample has expired or has 15 seconds or less left, an eligible autonomous request can refresh once before entering the queue. It waits up to 45 seconds including tool verification and checks the pairing, permissions and limits again.
 
 Only share information appropriate for the selected provider. Approved studies can include original source and evidence pages. Discussion content, task metadata, project names or paths and approved test files may reach it. Local state can contain pairings, messages, settings and quota samples. Native apps may retain their own conversations. Disabling a switch does not delete these records. The optional X announcement check uses a public index and starts off.
 

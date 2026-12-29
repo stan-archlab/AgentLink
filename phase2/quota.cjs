@@ -1,10 +1,11 @@
 'use strict';
-const fs=require('node:fs'), path=require('node:path'), {createHash}=require('node:crypto');
+const path=require('node:path');
 const {execFile}=require('node:child_process');
 const windows=['5h','weekly'], groups=['gemini','3p'];
 // Only subscription windows with a known denominator participate. An
 // absolute wallet balance is never a percentage of a subscription.
-const pausePct=2,sampleTtl=90000;
+// Includes CLI verification and both readers. Receipt and test timeouts are separate.
+const pausePct=2,sampleTtl=90000,refreshWaitMs=45000;
 const defaultPolicy=Object.freeze({
   group:'gemini',notice5h:10,noticeWeek:10,warn5h:5,warnWeek:5,critical5h:2,criticalWeek:2,
   codexNoticePct:null,codexBelowPct:null,googleReservePct:20,
@@ -59,14 +60,14 @@ function parse(raw,at=Date.now()){
 // Never forward exception text, request URLs, CLI output or arbitrary codes.
 const googleIssues=new Set(['timeout','cli-timeout','request-timeout','network-eof','network-error',
   'service-unavailable','auth-required','access-denied','rate-limited','cli-missing','cli-unverified',
-  'cli-permission','cli-failed','empty-response','invalid-response']);
+  'cli-manifest-unavailable','cli-archive-required','cli-permission','cli-failed','empty-response','invalid-response']);
 const googleIssue=value=>googleIssues.has(value)?value:'unknown';
 function processIssue(e){
   if(e?.killed&&e.signal==='SIGTERM'&&e.code==null)return 'cli-timeout';
   if(e?.code==='ETIMEDOUT')return 'timeout';
   if(e?.code==='ENOENT')return 'cli-missing';
   if(e?.code==='EACCES'||e?.code==='EPERM')return 'cli-permission';
-  if(e?.message==='invalid-cli')return 'cli-unverified';
+  if(e?.message==='invalid-cli')return ['cli-manifest-unavailable','cli-archive-required'].includes(e.issue)?e.issue:'cli-unverified';
 }
 function serviceIssue(value){
   let fallback;
@@ -138,24 +139,14 @@ async function query(read,onIssue){
   if(issue)onIssue?.(issue);
   return sample;
 }
-const digest='23a63ac81eac53b55b62f41638b684a38c80a961a875999e71a14279e6e338582264a270c1fa09871006522839c3af8dd1e22a980f14e6e6728c90fced14bb2c';
 function cliExecutable(project,home){
   const mac=process.platform==='darwin'?require('./mac.cjs'):null;
   const file=mac?mac.cliPath(project,home):path.join(project,'work','agentlink-tools','agy.exe');
-  let fingerprint='';
+  const verify=require('./executables.cjs').agyVerifier(file,mac);
   return async()=>{
-    const st=fs.lstatSync(file);
-    const pin=mac?mac.trustedCli[st.size]:st.size===335365632?digest:null;
-    if(!st.isFile()||st.nlink!==1||!pin||(mac&&!mac.executable(file)))throw Error('invalid-cli');
-    const mark=[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs].join('-');
-    if(mark!==fingerprint){
-      const hash=createHash('sha512');
-      for await(const bytes of fs.createReadStream(file))hash.update(bytes);
-      if(hash.digest(mac?'base64':'hex')!==pin)throw Error('invalid-cli');
-      fingerprint=mark;
-    }
+    await verify();
     if(mac)return {exe:file,env:mac.cleanEnv()};
-    // Only the pinned Google binary receives its normal Windows profile.
+    // Only a verified Google CLI receives its normal Windows profile.
     // Ignore model keys, parent agent identity and the Sidecar's credentials.
     const keep=/^(SystemRoot|WINDIR|TEMP|TMP|Path|PATHEXT|ComSpec|USERPROFILE|USERNAME|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|SystemDrive|OS|PROCESSOR_ARCHITECTURE|HTTPS?_PROXY|NO_PROXY|ALL_PROXY)$/i;
     const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>keep.test(k)));
@@ -257,4 +248,4 @@ function codexView(sample,p=defaultPolicy,now=Date.now(),lastPlan=null){
     noticeWeek:p.codexNoticePct??p.noticeWeek},now,enabled);
   return {...v,plan,rulePlan,enabled,action:v.paused?'block':'inform'};
 }
-module.exports={cliExecutable,parseCodex,codexView,defaultPolicy,policy,parse,query,officialReader,assess,estimate,delta,pausePct,sampleTtl,usageResult,googleIssue};
+module.exports={cliExecutable,parseCodex,codexView,defaultPolicy,policy,parse,query,officialReader,assess,estimate,delta,pausePct,sampleTtl,refreshWaitMs,usageResult,googleIssue};

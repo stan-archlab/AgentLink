@@ -5,7 +5,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {check}=require('./routing.cjs');
 const policy=require('./routing.cjs').policy;
 const mac=process.platform==='darwin'?require('./mac.cjs'):null;
-const shared=['mac.cjs','use-policy.cjs','store.cjs','board.cjs','library.cjs','study.cjs','delivery.cjs','routing.cjs','assignment.cjs','receipt.cjs','discussion.cjs','project.cjs',
+const shared=['executables.cjs','mac.cjs','use-policy.cjs','store.cjs','board.cjs','library.cjs','study.cjs','delivery.cjs','routing.cjs','assignment.cjs','receipt.cjs','discussion.cjs','project.cjs',
   'quota.cjs','x-news.cjs','monitor.cjs','ag-cli.cjs','readers.cjs','worker.cjs','transport.cjs','alert.cjs'];
 const files={
   client:[...shared,'client.cjs','work-summary.cjs','standby.cjs','harness.cjs','harness-runtime.mjs','harness-host.cjs','harness-desktop.mjs'],
@@ -96,16 +96,19 @@ async function capabilities({home,project,google=false}){
   const present=f=>{try{plain(f);return true;}catch{return false;}};
   const base=path.join(home,'AppData','Local','Programs','DeepSeek Harness');
   const harness=mac?(mac.harness(home)?'present':'missing'):present(path.join(base,'DeepSeek Harness.exe'))&&present(path.join(base,'resources','app.asar'))?'present':'missing';
-  let googleCli='not-selected',testNode='not-selected';
+  let googleCliIssue,googleCli='not-selected',testNode='not-selected';
   if(google){
     testNode=mac?(mac.executable(process.execPath)?'present':'missing'):present(path.join(home,'.cache','codex-runtimes','codex-primary-runtime','dependencies','node','bin','node.exe'))?'present':'missing';
     googleCli='missing';
     if(present(mac?mac.cliPath(project,home):path.join(project,'work','agentlink-tools','agy.exe'))){
       try{await require('./quota.cjs').cliExecutable(project,home)();googleCli='verified';}
-      catch{googleCli='unverified';}
+      catch(e){
+        googleCli='unverified';
+        if(['cli-manifest-unavailable','cli-archive-required'].includes(e.issue))googleCliIssue=e.issue;
+      }
     }
   }
-  return {googleCli,testNode,harness,...(mac?{antigravityApp:!google?'not-selected':mac.antigravity(home)?'present':'missing'}:{})};
+  return {googleCli,...(googleCliIssue?{googleCliIssue}:{}),testNode,harness,...(mac?{antigravityApp:!google?'not-selected':mac.antigravity(home)?'present':'missing'}:{})};
 }
 async function main(){
   console.error(policy.notice);
