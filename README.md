@@ -1,4 +1,4 @@
-# AgentLink 4.5.2
+# AgentLink 4.5.3
 
 **简体中文** · [English](README.en.md)
 
@@ -13,7 +13,7 @@
 
 **Windows 本地试用版和 [macOS 预览版](#macos) 共用一个安装包。** 商业、组织使用和再分发需另行取得书面授权。一般商用授权不解除 Anthropic 禁令。软件包只含通用源码、说明和离线示例。每个人使用自己的账号和额度。
 
-**4.5.2 更新**　[NoClaude Code](NOCLAUDE.md) 明确了只读访问、自动索引和第三方转交的限制。可[从 4.5.1、4.5.0 或 4.4.1 升级](#update)。另见[独立查证](#independent-review)、[复核期限](#review-time)和[额度排障示例](#google-quota)。
+**4.5.3 更新**　修复反重力 CLI 升级和 Windows 商店版 Codex 路径变化导致的查额失败。[NoClaude Code](NOCLAUDE.md) 继续约束只读访问、自动索引和第三方转交。可[从 4.5.2、4.5.1、4.5.0 或 4.4.1 升级](#update)。另见[独立查证](#independent-review)、[复核期限](#review-time)和[额度排障示例](#google-quota)。
 
 | 功能 | 反重力 | DeepSeek Harness |
 | --- | --- | --- |
@@ -31,9 +31,9 @@
 
 ### 开始前确认实际模型
 
-4.5.2 延续对 Claude 系列模型别名、第三方上游服务和回退模型的检查，并识别 macOS 上明确的相关应用路径。其他模型可按原有接入条件使用。聊天正文里提到 Claude、电脑上另装了相关应用或模型列表里出现该选项，都不会单独触发拦截。当前进程继承的宿主和路由环境变量可能触发判断，请核实自己的活动配置。
+4.5.3 延续对 Claude 系列模型别名、第三方上游服务和回退模型的检查，并识别 macOS 上明确的相关应用路径。其他模型可按原有接入条件使用。聊天正文里提到 Claude、电脑上另装了相关应用或模型列表里出现该选项，都不会单独触发拦截。当前进程继承的宿主和路由环境变量可能触发判断，请核实自己的活动配置。
 
-从 Releases 下载 `AgentLink-4.5.2.zip` 和 `AgentLink-4.5.2.zip.sha256` 到同一目录。Windows 用 `Get-FileHash -LiteralPath .\AgentLink-4.5.2.zip -Algorithm SHA256` 核对下载页摘要。macOS 用 `shasum -a 256 -c AgentLink-4.5.2.zip.sha256`，确认 ZIP 显示 `OK`。GitHub 自动生成的源码归档摘要不同。
+从 Releases 下载 `AgentLink-4.5.3.zip` 和 `AgentLink-4.5.3.zip.sha256` 到同一目录。Windows 用 `Get-FileHash -LiteralPath .\AgentLink-4.5.3.zip -Algorithm SHA256` 核对下载页摘要。macOS 用 `shasum -a 256 -c AgentLink-4.5.3.zip.sha256`，确认 ZIP 显示 `OK`。GitHub 自动生成的源码归档摘要不同。
 
 请使用同一版本的完整文件。安装器和已装组件加载 `use-policy.cjs` 时会核对文件内容。文件缺失、被替换或版本不匹配会返回 `policy-integrity`。请暂停操作，保留项目、配对和配置，核对发行包。下载新版不会自动更新已装的客户端、收发组件或插件。`status.version` 只表示当前客户端版本。安装器只面向全新安装，请勿混装或覆盖旧目录。
 
@@ -46,9 +46,9 @@ AgentLink 在本地检查明确的宿主与路由标识，例如 Claude Code 的
 反重力新会话、自动选模和部分转接可能不预先提供真实模型。程序可能放行未识别的路由。请先核实实际服务方，无法排除 Claude Code 参与时，停用该流程。若交题后才发现受限标识，拒收结果也无法撤回已经发出的内容或额度。出现 `anthropic-restricted` 请先停止派发，核对当前宿主和服务方，不要重发。误判时保留原配对和文件，确认符合许可后可继续使用。即使命中限制，你仍可取消任务、关闭自动分工、候选交付和静默唤醒，或停用桌面插件。
 
 <a id="update"></a>
-## 已安装 4.5.1、4.5.0 或 4.4.1 的用户如何更新
+## 已安装 4.5.2、4.5.1、4.5.0 或 4.4.1 的用户如何更新
 
-仅适用于使用官方 ZIP 安装、脚本未修改的 **4.5.1、4.5.0 或 4.4.1 公开版**。首次使用请跳到下方安装步骤。Windows 和 macOS 预览版用相同命令，需 Node.js 24。保留原解压目录、原有工具和 Codex 可执行文件，把已校验的新版 ZIP 解压到另一个固定目录。
+仅适用于使用官方 ZIP 安装、脚本未修改的 **4.5.2、4.5.1、4.5.0 或 4.4.1 公开版**。首次使用请跳到下方安装步骤。Windows 和 macOS 预览版用相同命令，需 Node.js 24。保留原解压目录、原有工具和 Codex 安装，把已校验的新版 ZIP 解压到另一个固定目录。
 
 1. 先完成任务、取件和验收。更新期间暂停派单。若用反重力，请先在「自动化」关闭已有的 AgentLink 收发，等它停止。若启用了 DeepSeek 桌面插件，在旧版解压目录执行 `node --no-warnings phase2/desktop-setup.cjs --disable`，等插件卸载后退出 Harness。
 2. 在**新版解压目录**预检。它会检查安装版本、目录和占用情况。
@@ -64,9 +64,27 @@ node --no-warnings phase2/update.cjs --apply --acknowledge-notice
 node --no-warnings phase2/update.cjs --check
 ```
 
-4. 看到 `current` 后，重新载入 Codex 技能，只恢复此前启用的收发选项。若原来用了桌面插件，在新版目录按下文说明用 `--enable` 恢复。若使用反重力，请在原配对检查 `status`，确认 4.5.2 收发在线再派单。更新只替换程序和技能文件，在本机数据目录保留旧代码备份。配对、数据、权限和开关沿用原设置，任何项目的原件共享仍需本人另行批准。
+4. 看到 `current` 后，重新载入 Codex 技能，只恢复此前启用的收发选项。若原来用了桌面插件，在新版目录按下文说明用 `--enable` 恢复。若使用反重力，请在原配对检查 `status`，确认 4.5.3 收发在线再派单。更新只替换程序和技能文件，在本机数据目录保留旧代码备份。配对、数据、权限和开关沿用原设置，任何项目的原件共享仍需本人另行批准。
 
-遇到 `receiver-enabled`、`desktop-plugin` 或 `update-busy`，先查清正在运行的组件或任务。中断后保持停用，重新预检。若出现 `recovering` 为 `true` 且状态为 `ready`，可用上述更新命令从校验过的备份继续。若出现 `unrecognized-install`、`missing-original` 或 `recovery-changed`，保留现场、备份和原目录，先核对版本及变更，不强制覆盖。macOS 的上述流程尚无实机验证。若出现 `finish-previous-update`，先用原来的目标版本发行包完成中断的 4.5.0 或 4.5.1 更新。
+遇到 `receiver-enabled`、`desktop-plugin` 或 `update-busy`，先查清正在运行的组件或任务。中断后保持停用，重新预检。若出现 `recovering` 为 `true` 且状态为 `ready`，可用上述更新命令从校验过的备份继续。若出现 `unrecognized-install`、`missing-original` 或 `recovery-changed`，保留现场、备份和原目录，先核对版本及变更，不强制覆盖。macOS 的上述流程尚无实机验证。若出现 `finish-previous-update`，先用原来的目标版本发行包完成中断的 4.5.0、4.5.1 或 4.5.2 更新。
+
+若旧版更新已中断且原商店路径已消失，旧更新器可能报 `missing-original`。请保留原目录、备份及中断标记，先恢复旧安装或联系维护者，切勿手工删除标记或混装。新更新器遇写入错误会尝试只撤回本轮更改。若报 `manual-restore-required`，保持组件停用，保留备份并逐项核对，再恢复旧文件。没有一键降级功能。
+
+### 软件更新后，收发在线却无法派发
+
+| 界面状态 | 能确认什么 | 接下来怎么做 |
+| --- | --- | --- |
+| 连接在线 | 收发组件最近有心跳 | 检查当前聊天是否配对、开关是否开启 |
+| 额度未知 | 缺少有效读数，无法判断是否用完 | 查一次额度，等待有效读数。已触发的暂停保持生效 |
+| 已收件待审 | 候选结果已送达 | 等主助手核验，避免重复派单 |
+| 已采纳 | 主助手已审核并登记采纳 | 确认测试或发布结果时，另查执行回执或发布记录 |
+
+`quota` 和入队前刷新最多等 45 秒。同一进程复用同一文件的成功核验，每次启动前复查文件变化。先看 `status`，确认原配对、收发版本和开关。若提示 `refresh-quota`，用 `quota` 刷新一次，分别看 `quota.google.reason` 和 `quota.codex.reason`。两端都要有有效窗口，再用 `decide` 检查当前任务。不要重发旧单。任何订阅窗口剩余不超过 2% 时仍须暂停。
+
+- **Windows 商店版 Codex**　原路径消失后，查额、来源核对、回信通知和升级检查会查找同一家族与架构的较新商店安装，并核对安装状态和 OpenAI 可执行文件签名。保留原配对。遇到 `codex-store-unverified`，请检查当前用户的商店安装。自定义路径不会自动更换。`codex-missing` 表示程序缺失，`codex-unavailable` 表示未读到可用响应。
+- **反重力**　内置 Windows x64 以及两种 Mac 架构的 1.6.4 和 1.6.5 文件摘要。只有未收录的构建才会向固定 Google 官方地址匿名请求本平台的版本清单，最多 4 KiB。请求不含路径、项目、会话、凭据或本地摘要。Google 可看到请求来源 IP 和平台。无重定向，不下载或安装程序。仅接受清单中高于 1.6.5 的当前版本。Windows x64 还需有效的 Google LLC 签名。
+- **macOS 预览**　Google 为 Mac 提供的是压缩包摘要。官方安装器可能会清理原包。对未收录版本，需要另取匹配的官方原包放在 `agy` 旁，Apple 芯片用 `cli_mac_arm64.tar.gz`，Intel 用 `cli_mac_x64.tar.gz`，按 Node 运行架构选择。程序先对照清单，再核对包内单个文件与本地程序的内容，不向磁盘解包。已收录版本无需原包。
+- 预检未通过时，`tools.googleCli=unverified`。另有 `tools.googleCliIssue` 时，`cli-archive-required` 表示缺少 Mac 原包。`cli-manifest-unavailable` 表示读不到官方清单。查额返回 `quota.google.reason=cli-unverified` 表示未通过验证。请用官方文件或已收录版本，保留原始备份，不要跳过校验。
 
 ## 安装
 
@@ -76,7 +94,7 @@ node --no-warnings phase2/update.cjs --check
 **没有在真实 Mac 上联调。** 已在 Windows 跑过隔离的 macOS 分支测试，核对过 Mac 安装包中的文件布局和两款 Google CLI 的摘要。真实 macOS 的系统权限、终端单测、通知、账号读数、会话收发和桌面显示仍需实机验证。Windows 和 Mac 使用同一个发行包。表格列出设计能力，实际可用性以预检与本机往返为准。
 
 1. 使用当前用户安装的 Node.js 24 和已登录的 [Codex](https://openai.com/codex/)。只在本机长期保留的普通文件夹内解压和运行，避免软链接。无需管理员权限。不关闭 Gatekeeper，不授予全盘访问权限。
-2. 要联系反重力，先安装并登录 [Antigravity](https://antigravity.google/download/) 和[官方 CLI](https://antigravity.google/docs/cli/reference/)。本版验证 `agy 1.6.4` 的 Apple 芯片和 Intel 文件。先查发行目录的 `work/agentlink-tools/agy`，没有时查 `~/.local/bin/agy`。只有 `tools.googleCli=verified` 才能读取 Google 额度或使用 CLI 项目。其余版本、摘要不符或不可执行时停止，不绕过校验。软件包不含第三方二进制。
+2. 要联系反重力，先安装并登录 [Antigravity](https://antigravity.google/download/) 和[官方 CLI](https://antigravity.google/docs/cli/reference/)。本版验证 `agy 1.6.4` 和 `1.6.5` 的 Apple 芯片和 Intel 文件。先查发行目录的 `work/agentlink-tools/agy`，没有时查 `~/.local/bin/agy`。只有 `tools.googleCli=verified` 才能读取 Google 额度或使用 CLI 项目。新版需按上文核验原包。校验失败或不可执行时停止。软件包不含第三方二进制。
 3. 只接 DeepSeek 时，下面的预检和安装都去掉 `--with-antigravity`。先按 [DeepSeek 官网](https://www.deepseek.com/en/download/) 核对桌面版的系统要求。本次只检查了 Apple 芯片版 Harness 的资源布局。没有验证 Intel 上的 Harness。
 
 在终端进入解压后能看到 `phase2` 的目录。先做离线自检和预检，两者都不会联系模型或改动现有配对。
@@ -133,7 +151,7 @@ $codex = Join-Path $base 'app\resources\codex.exe'
 非商店版 Codex 可把 `$codex` 设为自己安装的 Codex CLI 可执行文件绝对路径。只使用 DeepSeek 时，预检和安装都去掉 `--with-antigravity`。已存在安装目录、技能冲突或同名收发组件时，预检会停止，先保留旧配置及配对。此安装器只用于全新安装。
 
 - `tools.harness=present` 表示在默认安装目录发现桌面程序和资源。需要先在应用里完成账户或官方模型提供方配置。已验证的桌面环境为 0.3.0-rc.5。其他版本的插件接口可能变化。
-- `tools.googleCli=verified` 表示官方 CLI 文件通过内置校验。Google 额度读取和 CLI 原项目操作依赖它。先从 [Antigravity 官方渠道](https://antigravity.google/docs/cli/reference/) 取得 Windows CLI，把经过核实的 `agy.exe` 放到安装包根目录的 `work\agentlink-tools\` 下，重新预检。安装包不附带第三方二进制文件。此版本核验过的 Windows CLI 为 `agy 1.6.4`，文件大小为 335,365,632 字节。版本号相同的文件也需要匹配 `phase2/quota.cjs` 内的 SHA-512 摘要。缺失或不匹配时请勿绕过校验。
+- `tools.googleCli=verified` 表示官方 CLI 文件通过内置校验。Google 额度读取和 CLI 原项目操作依赖它。先从 [Antigravity 官方渠道](https://antigravity.google/docs/cli/reference/) 取得 Windows CLI，把经过核实的 `agy.exe` 放到安装包根目录的 `work\agentlink-tools\` 下，重新预检。安装包不附带第三方二进制文件。`phase2/executables.cjs` 内置 `agy 1.6.4` 和 `1.6.5` 的 SHA-512 摘要。其他构建按上文规则核实。
 - `tools.testNode=present` 表示找到测试运行器需要的 Codex 内置 Node。仅有系统 Node 不足以执行受限终端测试。`missing` 是缺少相应文件，`not-selected` 是没有选择安装该组件。文件检测不能证明已登录或收发已打通。
 
 预检会打印下载须知。请先阅读 [使用限制与风险](DOWNLOAD-NOTICE.md) 和 [许可全文](LICENSE)，确认用途符合许可后再运行安装命令。`--acknowledge-notice` 表示你已阅读提示，缺少它会返回 `notice-required` 并在写入前退出。只接 DeepSeek 时去掉最后一个选项。
@@ -289,7 +307,7 @@ $client = Join-Path $HOME '.codex\skills\agentlink\scripts\client.cjs'
 
 - Codex 触线时，AgentLink 停止发起新协作、代派和自动接话。技能指示主持方保存进度后暂停。仅反重力所选模型组触线时，暂停该组，Codex 额度允许时仍可在本地工作。AgentLink 不能中断已发出的请求，也不能管控在其他客户端独立运行的任务。
 - 查看、取消和取件仍可用。下次继续前用 `quota` 刷新，只有 Codex 时可用 `codex-quota`。曾触线的每个窗口都要有更新且高于 2% 的有效读数。读数缺失、到达预计刷新时间和外部公告都不能解除暂停。恢复后只评估新工作，不重放被拦下的任务。
-- 自主派发使用 90 秒有效读数。在入队前即将到期（剩余不超过 15 秒）或已过期时，按需刷新一次，最多等 30 秒。重新检查开关、配对和额度后才建任务。`refresh-quota` 表示读数不可用，`auto-quota` 表示真实额度限制，`dispatch-changed` 表示等待期间任务或配对发生变化。遇阻不要重发。
+- 自主派发使用 90 秒有效读数。在入队前即将到期（剩余不超过 15 秒）或已过期时，按需刷新一次，最多等 45 秒（含工具首次核验）。重新检查开关、配对和额度后才建任务。`refresh-quota` 表示读数不可用，`auto-quota` 表示真实额度限制，`dispatch-changed` 表示等待期间任务或配对发生变化。遇阻不要重发。
 - 多个聊天同时查额度时，符合条件的请求共享进行中的查询。只共享账户读数，任务、回信和授权仍各自独立。`refreshState` 区分组件已回应、等待超时和离线。组件回应后还要看每一端的 `reading`。只有 `timeout` 表示确认超时，`expired` 是过期，`incomplete` 是窗口不全，`unavailable` 是没有可用结果。不要用缓存冒充新读数。
 
 - 反重力按所选模型组核对 5 小时和周窗口，取更紧的一项。默认任一窗口到 10% 就提示并停止自主派发，手动联系在剩余超过 2% 且不超过 5% 时先问，2% 及以下暂停。若 5 小时剩 60%、本周剩 1%，按周额度处理。可分别设置提醒、低量和临界阈值。
