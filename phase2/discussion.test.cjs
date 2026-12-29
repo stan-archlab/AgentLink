@@ -381,6 +381,21 @@ test('持续模式仍服从显式轮数、额度和一次性放行，手动追�
   assert.equal(s.read(C,n.id).status,'sent');assert.equal(sent.length,4);
 });
 const shared={...start,reason:'review',sanitized:true};
+test('入队前的单次慢刷新可容纳完整工具校验，45 秒边界仍停止，受保护的窗口照常生效',t=>{
+  for(const mode of ['slow','pause','expired']){
+    const {s,w,now,key,advance,sample,set}=room(t);
+    s.meter.configure({autoDelegate:true});advance(81000);
+    const ticket=s.prepareRefresh(C,key);
+    assert.equal(ticket.until-now(),45000);
+    advance(38000);
+    if(mode==='expired')advance(7000);
+    if(mode==='pause')set({cw:.02});
+    w.meter.record(sample(),ticket.token);
+    if(mode==='slow')assert.equal(s.autoConsult(C,key,shared,ticket).status,'pending');
+    else assert.throws(()=>s.autoConsult(C,key,shared,ticket),mode==='pause'?/codex-paused/:/refresh-quota/);
+    assert.equal(s.status(C).jobs.length,mode==='slow'?1:0);assert.equal(w.meter.wanted(),1);
+  }
+});
 test('预检在第 85 秒仍有效，第 95 秒发单前只刷新一次，未创建旧任务且并发只能提交一份',async t=>{
   const {s,w,key,step,advance,sent,reply}=room(t);
   s.meter.configure({autoDelegate:true});advance(85000);
@@ -406,7 +421,7 @@ test('临期自动刷新失败、旧回包、真实低额、跨越暂停、关�
     const r=s.prepareRefresh(C,key);
     assert.equal(r.token,1);
     if(mode==='off'){s.meter.configure({autoDelegate:false});s.meter.configure({autoDelegate:true});}
-    if(mode==='expired')advance(31000);
+    if(mode==='expired')advance(46000);
     if(mode==='cross'){set({cw:.02});set({});}
     if(mode==='pause')set({week:.02});
     if(mode==='low')set({five:.08});

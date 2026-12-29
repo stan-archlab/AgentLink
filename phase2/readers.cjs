@@ -22,8 +22,11 @@ async function readCodex(config,sources=[],includeUsage=true){
   const mac=process.platform==='darwin';
   const env=mac?require('./mac.cjs').cleanEnv():Object.fromEntries(Object.entries(process.env).filter(([k])=>keep.test(k)));
   if(typeof config.exe!=='string'||!path.isAbsolute(config.exe)||(mac?path.basename(config.exe)!=='codex':path.basename(config.exe).toLowerCase()!=='codex.exe'))return null;
+  let executable;
+  try{executable=require('./executables.cjs').codexExecutable(config.exe);}
+  catch(e){return {codex:null,origins,issue:e.message==='codex-store-unverified'?e.message:'codex-unavailable'};}
   return new Promise(resolve=>{
-    const p=spawn(config.exe,['app-server','--listen','stdio://'],{cwd:config.project,windowsHide:true,env,stdio:['pipe','pipe','ignore']});
+    const p=spawn(executable,['app-server','--listen','stdio://'],{cwd:config.project,windowsHide:true,env,stdio:['pipe','pipe','ignore']});
     const rl=createInterface({input:p.stdout});
     let quota,awaiting=Number(includeUsage)+keys.length;
     const t=setTimeout(()=>finish('timeout'),17000);
@@ -32,10 +35,10 @@ async function readCodex(config,sources=[],includeUsage=true){
       if(done)return;
       done=true;clearTimeout(t);rl.close();p.stdin.end();
       if(p.exitCode===null)setTimeout(()=>{if(p.exitCode===null&&!p.killed)p.kill();},1800).unref();
-      resolve({codex:quota??null,origins,issue:quota?undefined:issue});
+      resolve({codex:quota??null,origins,issue:quota?undefined:issue||'codex-unavailable'});
     }
     const emit=o=>p.stdin.write(JSON.stringify(o)+'\n');
-    p.once('error',()=>finish(null));p.once('close',()=>finish(null));p.stdin.on('error',()=>finish(null));
+    p.once('error',e=>finish(e.code==='ENOENT'?'codex-missing':'codex-unavailable'));p.once('close',()=>finish(null));p.stdin.on('error',()=>finish(null));
     rl.on('line',s=>{
       if(done||s.length>524288)return;
       try{
@@ -56,7 +59,7 @@ async function readCodex(config,sources=[],includeUsage=true){
         }
       }catch{finish(null);}
     });
-    emit({id:1,method:'initialize',params:{clientInfo:{name:'agentlink_usage',title:'AgentLink usage',version:'4.5.2'}}});
+    emit({id:1,method:'initialize',params:{clientInfo:{name:'agentlink_usage',title:'AgentLink usage',version:'4.5.3'}}});
   }).catch(()=>null);
 }
 function readers(config){
