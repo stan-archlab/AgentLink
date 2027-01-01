@@ -1,5 +1,5 @@
 'use strict';
-// Offline update from unmodified public 4.4.1, 4.5.0, 4.5.1 and 4.5.2 distributions.
+// Offline update from unmodified public 4.4.1, 4.5.0, 4.5.1, 4.5.2 and 4.5.3 distributions.
 // Keep the user's data, installed paths, original tools and opt-ins intact.
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {createHash,randomUUID}=require('node:crypto');
@@ -10,8 +10,9 @@ const legacy={"client":"9cxYa+s+047k9ve9pfEPH5A1eLgZgAcAKV2iWiPzG/8=","worker":"
 const old={"client":"q39b1gM8BfVHdKZu0IkWUHMt5BuGjmLuO+4/eMV5foE=","worker":"+ogm7fXQKrNfNQ75P6y0sfgsCAQEZU8hZqWglNJfEq8="};
 const previous451={"client":"CdR+0yCJ9sqNbQWrPIWnJc/wIHF4b8Z2qQL7S6TeMgQ=","worker":"YppHoi9pgOmbs3u22uLqjdb9BQSS+pUmwhn/b/FknIk="};
 const previous452={"client":"ydQK9raSRF0wgGlvUO39TMmSJkLlrT6v9ZIhyI2QAX8=","worker":"s0zbth6XNL/gKOjZI5J9y2a400m/GI24ue9FBErgCJo="};
-const current={"client":"S5/NgBj9RdNxv7XYzJiW1EFvrQ9Rm/rBtwrQi3M4EX0=","worker":"XgwPS36AjMEGzU1RXHg+9MouM5Jenudj4icXJ0qCC18="};
-const baselines=new Map([['4.4.1',legacy],['4.5.0',old],['4.5.1',previous451],['4.5.2',previous452]]);
+const previous453={"client":"S5/NgBj9RdNxv7XYzJiW1EFvrQ9Rm/rBtwrQi3M4EX0=","worker":"XgwPS36AjMEGzU1RXHg+9MouM5Jenudj4icXJ0qCC18="};
+const current={"client":"fMZQY9iO7xLuY1W+WBF5Sf5PGAXsKAaNouMYVX41sxY=","worker":"eqvN2f7GhV30YI1ttKLWKUE4Eq2eOOpx4gvBCv16278="};
+const baselines=new Map([['4.4.1',legacy],['4.5.0',old],['4.5.1',previous451],['4.5.2',previous452],['4.5.3',previous453]]);
 const additions=new Set(['board.cjs','library.cjs','study.cjs']);
 const stat=f=>fs.lstatSync(f,{throwIfNoEntry:false});
 const same=(a,b)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
@@ -41,10 +42,10 @@ function inspect(){
   check(!stat(alternate),'skill-conflict');
   for(const d of [home,root,skill,client,...google?[worker]:[]])ordinary(d,true);
   const roles={client, ...google?{worker}:{}},plan=[],versions=new Set();
-  for(const version of ['4.5.0','4.5.1','4.5.2'])check(!stat(path.join(root,'update-'+version+'.pending')),'finish-previous-update');
-  const pending=path.join(root,'update-4.5.3.pending');
+  for(const version of ['4.5.0','4.5.1','4.5.2','4.5.3'])check(!stat(path.join(root,'update-'+version+'.pending')),'finish-previous-update');
+  const pending=path.join(root,'update-4.5.4.pending');
   const recovery=stat(pending)?read(pending).toString('utf8'):null;
-  check(recovery===null||/^backup-4\.(?:4\.1|5\.[012])-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(recovery),'recovery-changed');
+  check(recovery===null||/^backup-4\.(?:4\.1|5\.[0123])-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(recovery),'recovery-changed');
   const backup=recovery&&path.join(root,recovery),images=[];
   if(backup)ordinary(backup,true);
   let config;
@@ -70,7 +71,7 @@ function inspect(){
       if(name==='use-policy.cjs')policy.verify(bytes);
       after.push([name,bytes]);
       const previous=stat(dst)?read(dst):null;
-      const initial=backup?(name==='executables.cjs'||recovery.startsWith('backup-4.4.1-')&&additions.has(name)?null:read(path.join(backup,role,name))):previous;
+      const initial=backup?(!recovery.startsWith('backup-4.5.3-')&&name==='executables.cjs'||recovery.startsWith('backup-4.4.1-')&&additions.has(name)?null:read(path.join(backup,role,name))):previous;
       if(backup)check(previous?.equals(bytes)||(!initial?!previous:initial.equals(previous)),'recovery-changed');
       images.push({role,name,initial,bytes});
       if(initial)before.push([name,initial]);
@@ -81,12 +82,12 @@ function inspect(){
     const prior=fingerprint(before);
     const match=[...baselines].find(([,digest])=>digest[role]===prior);
     check(match||(!backup&&prior===current[role]),'unrecognized-install');
-    versions.add(match?match[0]:'4.5.3');
+    versions.add(match?match[0]:'4.5.4');
   }
   check(versions.size===1,'unrecognized-install');
   const [from]=versions;
   if(backup)check(recovery.startsWith('backup-'+from+'-'),'recovery-changed');
-  const manifest=JSON.stringify({from,to:'4.5.3',google,entries:images.map(({role,name,initial,bytes})=>({
+  const manifest=JSON.stringify({from,to:'4.5.4',google,entries:images.map(({role,name,initial,bytes})=>({
     role,name,old:initial?hash(initial).toString('base64'):null,next:hash(bytes).toString('base64')}))});
   if(backup)check(read(path.join(backup,'update-plan.json')).toString('utf8')===manifest,'recovery-changed');
   if(plan.length||backup){
@@ -208,7 +209,7 @@ function main(args){
         install(fresh);
       }
     }
-    console.log(JSON.stringify({from:s.from,to:'4.5.3',status:(s.plan.length||s.backup)?(apply?'updated':'ready'):'current',
+    console.log(JSON.stringify({from:s.from,to:'4.5.4',status:(s.plan.length||s.backup)?(apply?'updated':'ready'):'current',
       antigravity:s.google,recovering:!!s.backup,files:s.plan.length}));
   }catch(e){
     const code=[5,6].includes(e.errcode)?'update-busy':/^[a-zA-Z0-9_-]{1,55}$/.test(e.code||'')?e.code:'update-failed';

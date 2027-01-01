@@ -3,7 +3,7 @@ name: agentlink
 description: Codex 与反重力（Gemini、Antigravity）或 DeepSeek Harness（DeepSeek、DS、深度求索）按项目和会话配对。管理项目分工、进度、交接、独立查证与纠偏、自主协作、候选交付、唤醒、额度、讨论、回执和测试。拆解复杂任务时优先评估让反重力独立交付小模块、补丁、单测或文档，也可派可信的离线 Node 单测、独立复核和讨论。即使用户没点名也可先本机判断。仅限用户明确开启、已配对且能可靠脱敏的任务。简单工作、敏感内容、只问可行性或用户要求本地处理时不自主外发。
 ---
 
-# AgentLink 4.5.3
+# AgentLink 4.5.4
 
 仅限个人非商业使用。禁止与任何 Anthropic 相关主体、产品或服务配合使用，包括 Claude、Claude Code、第三方转接、训练和评测。先核实实际宿主、目标模型及回退路径。遇到 `anthropic-restricted` 就停止派发，告知用户核对配置，不自动重试、不换通道、不移除限制。未识别不代表允许使用。检查可能误判或漏判，已派发的内容和额度可能无法撤回。请参阅下载包中的 DOWNLOAD-NOTICE.md 和 LICENSE。
 
@@ -36,6 +36,8 @@ node --no-warnings "$client" status
 
 - 判断 Google 查额故障时，用 `status.online` 看收发组件当前是否在线，再看 `quota.google.reading`、`reason` 和 `durationMs`。此处的耗时只计 Google 读取过程。`network-eof` 表示连接提前结束，`network-error` 表示连接被重置、拒绝等网络错误，二者都无法确定在哪一端断开。`cli-timeout` 是本机命令超时，`request-timeout` 是查额请求明确报告超时，`service-unavailable` 表示本次请求返回不可用。不能把遥测退出超时、空读数或等待较久推断为额度耗尽或服务离线。
 - `quota.checked` 是整轮采样结束时间。整次 Google 取数失败、没有取得样本时，`quota.google.checked` 为空。组或窗口不全、样本过期时可能仍有采样时间，应核对 `reading` 与实际窗口。`quota.google.lastFailure` 仅保留最近一次未取得 Google 读数的原因、采样结束时间和已知耗时，恢复后仍可查看。以当前 `reading` 为准，历史失败不触发重试，不用于派单或解除暂停。
+- 4.5.4 新增 `codex-proxy status`，仅查看 AgentLink 的独立查额设置。若桌面能读额度而 `quota` 的 Codex 端超时，先核对用户正在使用的本机 HTTP 代理。仅经本人明确批准，可用 `codex-proxy 端口号 --approved` 指定，或 `codex-proxy off --approved` 恢复默认。只接受可信的本机回环端口 1–65535，不探测端口，不填地址、账号或凭据。设置仅保存在本机，作用于此用户所有项目的下一次 Codex 查额子进程，启用时该进程仅为本机回环保留直连例外，不继承其他代理变量。不改系统、桌面、Google 或派单权限。在途查询仍按原设置完成，请等它结束再验证。退出或更换代理前先关闭或更新设置，避免端口被其他程序接管。默认关闭。开启需当前 Codex 支持 `--disable respect_system_proxy`。
+- `codex-init-timeout` 表示初始化超时，`codex-usage-timeout` 表示已握手但未及时收到用量结果。`codex-network-error` 表示请求发送失败，`codex-proxy-invalid` 表示本机选项无效。旧组件也可能只报告 `timeout`。失败保持未知或原暂停状态，不能凭桌面读数放行。调整后查一次 `quota`，再用 `decide deliver doc` 预检，不补发旧单。
 - 4.5.3 自动核对新版工具。Codex 原商店路径失效时仅接受同系列、同架构、签名有效的更新，查额和排队通知共用，原配对不变。自定义路径不自动更换。查看 `quota.codex.reason`，`codex-store-unverified` 需核对商店安装与签名，`codex-missing` 需核对原程序，`codex-unavailable` 表示未读到有效响应。
 - 反重力已内置 1.6.4 和 1.6.5 的文件摘要。未收录版本仅可通过固定 Google 官方清单核对，不安装软件。Windows 还要验证 Google LLC 签名。macOS 遇 `cli-archive-required`，在 `agy` 同目录核对 Node 对应架构的 `cli_mac_arm64.tar.gz` 或 `cli_mac_x64.tar.gz` 官方原包。遇到 `cli-manifest-unavailable` 检查清单连通性，`cli-unverified` 检查来源和完整性。不要靠改名、替换摘要或跳过检查恢复派发。查额失败沿用原有暂停、刷新和防重发规则。
 

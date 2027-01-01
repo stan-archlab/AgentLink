@@ -248,3 +248,86 @@ test('Mac 内置摘要匹配时不依赖外网，执行权限丢失后立即停�
   await read();access=false;await assert.rejects(read(),/invalid-cli/);
   assert.equal(calls.length,0);
 });
+test('查额子进程仅按授权设置本机 HTTPS，异常配置不回退，默认行为不变',async t=>{
+  const {EventEmitter}=require('node:events'),{PassThrough}=require('node:stream');
+  const calls=[],prior=process.env.HTTPS_PROXY;
+  process.env.HTTPS_PROXY='existing';
+  for(const name of ['NO_PROXY','ALL_PROXY','HTTP_PROXY']){
+    const saved=process.env[name];
+    process.env[name]=name==='NO_PROXY'?'*':'old';
+    t.after(()=>{if(saved===undefined)delete process.env[name];else process.env[name]=saved;});
+  }
+  t.after(()=>{if(prior===undefined)delete process.env.HTTPS_PROXY;else process.env.HTTPS_PROXY=prior;});
+  const mock=async()=>null;
+  t.mock.method(require('./quota.cjs'),'officialReader',()=>mock);
+  let response='ok';
+  t.mock.method(cp,'spawn',(exe,args,opts)=>{
+    const messages=[];calls.push({exe,args,opts,messages});
+    const p=new EventEmitter();p.stdout=new PassThrough();p.stdin=new PassThrough();p.exitCode=0;
+    p.stdin.on('data',b=>{
+      const req=JSON.parse(b);messages.push(req.method);
+      const send=o=>p.stdout.write(JSON.stringify({id:req.id,...o})+'\n');
+      if(req.id===1)send({result:{}});
+      if(req.id===2){
+        if(response==='ok')send({result:{rateLimits:{planType:'pro',primary:{usedPercent:32,windowDurationMins:10080}}}});
+        else send({error:{code:-32603,message:'error sending request private-detail'}});
+      }
+    });
+    return p;
+  });
+  delete require.cache[require.resolve('./readers.cjs')];
+  t.after(()=>delete require.cache[require.resolve('./readers.cjs')]);
+  const project=scratch(t),exe=path.join(project,process.platform==='darwin'?'codex':'codex.exe');
+  const read=require('./readers.cjs').readers({exe,project});
+  const normal=await read([]);
+  assert.equal(normal.codex.codex.weekly.fraction,.68);
+  assert.deepEqual(calls[0].args,['app-server','--listen','stdio://']);
+  assert.equal(calls[0].opts.env.HTTPS_PROXY,'existing');
+  assert.equal(calls[0].opts.env.NO_PROXY,'*');
+  const sample=await read([],()=>32198);
+  assert.equal(sample.codex.codex.weekly.fraction,.68);
+  assert.deepEqual(calls[1].args,['app-server','--disable','respect_system_proxy','--listen','stdio://']);
+  assert.deepEqual(calls[1].messages,['initialize','initialized','account/rateLimits/read']);
+  const env=calls[1].opts.env;
+  assert.equal(env.HTTPS_PROXY,'http://127.0.0.1:32198');
+  assert.equal(Object.keys(env).filter(k=>/^https_proxy$/i.test(k)).length,1);
+  assert.equal(process.env.HTTPS_PROXY,'existing');
+  assert.equal(env.NO_PROXY,'localhost,127.0.0.1,::1');
+  assert.ok(!Object.keys(env).some(k=>/^(http|all)_proxy$/i.test(k)));
+  assert.equal(process.env.NO_PROXY,'*');
+  assert.equal(calls[1].exe,exe);assert.equal(calls[1].opts.windowsHide,true);
+  assert.equal(calls[1].opts.stdio[2],'ignore');
+  for(const getPort of [()=>undefined,()=>-1,()=>23.1,()=>65536,()=>'32198',()=>{throw Error('private-detail');}]){
+    const fail=await read([],getPort);
+    assert.equal(fail.codex,null);assert.equal(fail.issues.codex,'codex-proxy-invalid');
+  }
+  assert.equal(calls.length,2);
+  response='network';
+  const failed=await read([],()=>32198);
+  assert.equal(failed.codex,null);assert.equal(failed.issues.codex,'codex-network-error');
+  assert.ok(!JSON.stringify(failed).includes('private-detail'));assert.equal(calls.length,3);
+});
+test('区分初始化和用量请求的超时，沿用同一次 17 秒截止，不重试',async t=>{
+  const {EventEmitter}=require('node:events'),{PassThrough}=require('node:stream');
+  let started=false,count=0;
+  t.mock.timers.enable({apis:['setTimeout']});
+  t.mock.method(require('./quota.cjs'),'officialReader',()=>async()=>null);
+  t.mock.method(cp,'spawn',()=>{
+    count++;
+    const p=new EventEmitter();p.stdout=new PassThrough();p.stdin=new PassThrough();p.exitCode=0;
+    p.stdin.on('data',b=>{if(started&&JSON.parse(b).id===1)p.stdout.write('{"id":1,"result":{}}\n');});
+    return p;
+  });
+  delete require.cache[require.resolve('./readers.cjs')];
+  t.after(()=>delete require.cache[require.resolve('./readers.cjs')]);
+  const project=scratch(t),exe=path.join(project,process.platform==='darwin'?'codex':'codex.exe');
+  const read=require('./readers.cjs').readers({exe,project});
+  for(started of [false,true]){
+    const pending=read([],()=>32198);
+    t.mock.timers.tick(17000);
+    const data=await pending;
+    assert.equal(data.codex,null);
+    assert.equal(data.issues.codex,started?'codex-usage-timeout':'codex-init-timeout');
+  }
+  assert.equal(count,2);
+});

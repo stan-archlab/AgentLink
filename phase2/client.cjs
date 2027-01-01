@@ -5,7 +5,7 @@ const sleep=require('node:timers/promises').setTimeout;
 const {refreshWaitMs}=require('./quota.cjs');
 const active=new Set(['pending','sending','sent']);
 const fs=require('node:fs'), path=require('node:path');
-const arity={status:0,projects:0,'pair-plan':[1,2],alias:4,inspect:0,quota:0,'codex-quota':0,configure:1,location:[3,4],create:[2,3],bind:3,verify:3,
+const arity={status:0,projects:0,'pair-plan':[1,2],alias:4,inspect:0,quota:0,'codex-quota':0,'codex-proxy':[1,2],configure:1,location:[3,4],create:[2,3],bind:3,verify:3,
   delivery:1,'auto-deliver':[3,4],candidate:1,resolve:5,worklog:[0,1],
   work:[0,1,2],scope:0,'scope-plan':1,'scope-allow':[3,4],'scope-revoke':2,'scope-verify':0,
   'study-start':[3,4],'study-wait':1,'study-report':1,'study-stop':1,'study-check':4,
@@ -53,6 +53,11 @@ async function main(){
   }
   const store=openStore(config,Date.now,['auto','delivery'].includes(op)?config.project:process.cwd());
   try{
+    if(op==='codex-proxy'){
+      requireOk(arg!=='status'||second===undefined,'invalid-arguments');
+      const port=arg==='status'?store.meter.codexProxy():store.meter.setCodexProxy(arg,second);
+      return {scope:'codex-usage',mode:port===null?'default':'loopback',port};
+    }
     if(op==='delivery'){
       requireOk(['on','off','status'].includes(arg),'invalid-arguments');
       return store.delivery(arg==='status'?undefined:arg==='on');
@@ -77,7 +82,7 @@ async function main(){
         while(store.meter.codexDone()<token&&Date.now()-started<refreshWaitMs&&store.online())await sleep(250);
         completed=store.meter.codexDone()>=token;
       }else{
-        const data=await require('./readers.cjs').readCodex(config);
+        const data=await require('./readers.cjs').readCodex(config,[],true,store.meter.codexProxy);
         recordHost(data?.codex??null,data?.issue);
         completed=true;
       }
@@ -102,7 +107,7 @@ async function main(){
       };
       if(turn&&store.meter.view().codex.paused)await refreshHost();
       const peer=helper(process.cwd(),{settings,
-        origin:()=>require('./readers.cjs').persistent(config,source,process.cwd(),turn?recordHost:undefined)});
+        origin:()=>require('./readers.cjs').persistent(config,source,process.cwd(),turn?recordHost:undefined,store.meter.codexProxy)});
       try{
         if(op==='ds-status')return peer.status();
         if(op==='ds-projects')return peer.projects();
