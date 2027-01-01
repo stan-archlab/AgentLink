@@ -566,3 +566,72 @@ test('用户入口实时识别 Plus 升降级，变化只报一次且不覆盖�
   assert.deepEqual(manual.codex.enabled,['5h','weekly']);
   assert.equal(manual.codex.level,'low');
 });
+test('独立查额代理默认关闭，仅明确批准的本机端口可用，不改变配对、额度、开关和派单',t=>{
+  const {run,store,config,snapshot}=localBalance(t);
+  const cmd=(...args)=>run('codex-proxy',...args);
+  const same=()=>fs.readFileSync(path.join(config.root,'pair.json'),'utf8'),pair=same();
+  snapshot({codex:[null,2]});
+  const before=store.meter.view();
+  assert.deepEqual(cmd('status'),{scope:'codex-usage',mode:'default',port:null});
+  const err=(code,...args)=>assert.throws(()=>cmd(...args),e=>JSON.parse(e.stderr).error===code);
+  err('approval-required','32198');
+  for(const v of ['0','-6',' 81','1e3','123.4','65536','03128','localhost:8000','example.org','65535/path','8\n'])
+    err('invalid-proxy-port',v,'--approved');
+  assert.equal(store.meter.codexProxy(),null);
+  assert.deepEqual(cmd('32198','--approved'),{scope:'codex-usage',mode:'loopback',port:32198});
+  assert.equal(cmd('status').port,32198);
+  err('approval-required','off');
+  assert.equal(store.meter.codexProxy(),32198);
+  const status=run('status');
+  JSON.stringify(status,(k,v)=>{
+    assert.ok(!['codexProxy','codex-usage-port','proxyPort'].includes(k));
+    if(k==='port'){assert.notEqual(v,32198);assert.notEqual(v,'32198');}
+    return v;
+  });
+  assert.equal(cmd('65535','--approved').port,65535);
+  assert.equal(cmd('off','--approved').mode,'default');
+  assert.equal(store.meter.codexProxy(),null);
+  assert.equal(store.meter.view().codex.paused,true);
+  assert.equal(store.meter.view().codex.checked,before.codex.checked);
+  assert.deepEqual(store.meter.settings(),before.policy);
+  assert.equal(store.delivery().effective,true);assert.equal(same(),pair);
+  assert.equal(store.pending().length,0);
+});
+test('收发组件双端和单端取数均使用当次本机设置，失败与过期不解除暂停，也不自动重查',async t=>{
+  const {run,store,snapshot}=localBalance(t);
+  snapshot({codex:[null,2],at:Date.now()-5000});
+  const seen=[];
+  const api={quota:async(sources,readPort)=>{
+    seen.push(readPort());
+    return {google:{at:Date.now(),gemini:{weekly:{fraction:.91},'5h':{fraction:.94}}},issues:{codex:'codex-usage-timeout'}};
+  },account:async readPort=>{seen.push(readPort());return {issue:'codex-init-timeout'};}};
+  run('codex-proxy','32198','--approved');
+  store.meter.request();await tick(store,api);
+  const view=store.meter.view();
+  assert.equal(view.google.reading,'ok');assert.equal(view.codex.reading,'timeout');
+  assert.equal(view.codex.reason,'codex-usage-timeout');assert.equal(view.codex.checked,null);
+  assert.equal(view.codex.paused,true);
+  run('codex-proxy','off','--approved');
+  store.meter.requestCodex();await tick(store,api);await tick(store,api);
+  assert.deepEqual(seen,[32198,null]);assert.equal(store.meter.view().codex.reason,'codex-init-timeout');
+  assert.equal(store.meter.view().codex.reading,'timeout');
+  assert.equal(store.meter.view().google.checked,view.google.checked);
+  snapshot({codex:[null,80],at:Date.now()-92000});
+  assert.ok(store.meter.view().codex.paused);
+  snapshot({codex:[null,80]});assert.equal(store.meter.view().codex.paused,false);
+  assert.equal(store.pending().length,0);
+});
+test('仅查本机 Codex 时也按当前端口取样，不接受把代理混入共享策略',t=>{
+  const {run,store,config}=localBalance(t);
+  store.meter.configure({desktopAlert:false});
+  assert.throws(()=>store.meter.configure({codexProxy:32198}),/invalid-policy/);
+  fs.writeFileSync(path.join(config.root,'readers.cjs'),
+    "exports.readCodex=async(...args)=>({codex:{at:Date.now(),plan:'pro',codex:{weekly:{fraction:args.at(-1)()===32198 ? .75 : .02}}}});");
+  run('codex-proxy','32198','--approved');
+  const high=run('codex-quota');
+  assert.equal(high.transport,'app-server');assert.equal(high.codex.windows.weekly.pct,75);
+  run('codex-proxy','off','--approved');
+  const low=run('codex-quota');
+  assert.equal(low.codex.windows.weekly.pct,2);assert.equal(low.codex.paused,true);
+  assert.equal(store.meter.wanted(),0);
+});

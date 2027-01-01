@@ -4,7 +4,7 @@
 const code='anthropic-restricted';
 const message='AgentLink 已停止本次操作。许可禁止 Anthropic、Claude、Claude Code 及相关转接。请核实宿主和所选模型。'
   +' / Operation refused. Anthropic, Claude, Claude Code and related relays are prohibited. Check the host and selected model.';
-const notice='下载与安装须知 / Before use — AgentLink 4.5.3\n'
+const notice='下载与安装须知 / Before use — AgentLink 4.5.4\n'
   +'NoClaude Code (NOCLAUDE.md)\n'
   +'禁止直接或间接使用 Claude Code 读取、索引或分析 AgentLink 的代码和文档。禁止将这些材料作为上下文提供给 Claude Code。\n'
   +'Do not use Claude Code, directly or indirectly, to read, index or analyze AgentLink code or documentation. Do not provide these materials to Claude Code as context.\n'

@@ -1,7 +1,7 @@
 'use strict';
 const {policy,assess,codexView,pausePct,sampleTtl,googleIssue}=require('./quota.cjs');
 const news=require('./x-news.cjs');
-const codexIssue=issue=>['timeout','codex-store-unverified','codex-missing','codex-unavailable'].includes(issue)?issue:'unknown';
+const codexIssue=issue=>['timeout','codex-init-timeout','codex-usage-timeout','codex-proxy-invalid','codex-network-error','codex-store-unverified','codex-missing','codex-unavailable'].includes(issue)?issue:'unknown';
 const ranks=['normal','notice','low','critical','empty'];
 const duration=ms=>Number.isSafeInteger(ms)&&ms>=0&&ms<=3600000?ms:null;
 function lastFailure(event){
@@ -38,6 +38,27 @@ function meter(db,now=Date.now,onPause=()=>{}){
   const xDue=()=>news.due(xCache(),cfg(get()).xMonitor,now());
   const get=()=>db.prepare("SELECT *, (SELECT detail FROM meter_event WHERE kind='subscription-holds') AS holds FROM meter WHERE id=1").get();
   const option=key=>db.prepare("SELECT detail FROM meter_event WHERE kind=?").get(key)?.detail;
+  // A separate local setting survives process restarts and is ignored on rollback.
+  // No host, credentials or URL may come from a job, a pairing or a project.
+  function checkedPort(value){
+    if(typeof value!=='string'||!/^[1-9][0-9]{0,4}$/.test(value)||Number(value)>65535)
+      throw Object.assign(Error('invalid-proxy-port'),{code:'invalid-proxy-port'});
+    return Number(value);
+  }
+  function codexProxy(){
+    const raw=option('codex-usage-port');
+    return raw===undefined?null:checkedPort(raw);
+  }
+  function setCodexProxy(value,approval){
+    if(approval!=='--approved')throw Object.assign(Error('approval-required'),{code:'approval-required'});
+    if(value==='off'){
+      db.prepare("DELETE FROM meter_event WHERE kind='codex-usage-port'").run();
+      return null;
+    }
+    const port=checkedPort(value);
+    db.prepare("INSERT OR REPLACE INTO meter_event VALUES('codex-usage-port',?)").run(value);
+    return port;
+  }
   const generation=()=>Number(option('delegation-epoch')||0);
   const cfg=r=>{
     const stored=JSON.parse(r.options);
@@ -104,7 +125,7 @@ function meter(db,now=Date.now,onPause=()=>{}){
         v.durationMs=duration(s.googleDurationMs);
         v.lastFailure=lastFailure(s.lastGoogleFailure);
       }else v.reason=!data&&s.issues?.codex?codexIssue(s.issues.codex):null;
-      if(!data)v.reading=['timeout','cli-timeout','request-timeout'].includes(s.issues?.[key])?'timeout':'unavailable';
+      if(!data)v.reading=['timeout','codex-init-timeout','codex-usage-timeout','cli-timeout','request-timeout'].includes(s.issues?.[key])?'timeout':'unavailable';
       else if(at-data.at>sampleTtl||v.missing.some(w=>data[v.group]?.[w]?.reset!=null&&data[v.group][w].reset<=at))v.reading='expired';
       else v.reading=v.missing.length||!Object.values(v.windows).some(b=>b.pct!==null)?'incomplete':'ok';
       return withHold(v,h[v.group]);
@@ -241,7 +262,7 @@ function meter(db,now=Date.now,onPause=()=>{}){
     const r=get();
     return r.want>r.done||!!(active&&(!r.checked||now()-r.checked>=cfg(r).pollSeconds*1000));
   }
-  return {request,requestCodex,codexDone,codexPending,generation,xDue,recordNews,due,view,configure,record,
+  return {codexProxy,setCodexProxy,request,requestCodex,codexDone,codexPending,generation,xDue,recordNews,due,view,configure,record,
     recordWorker:(snapshot,hostToken,onlyCodex=false)=>record(snapshot,0,onlyCodex,hostToken,true),
     recordCodex:(codex,hostToken,issue)=>record({codex,issues:{codex:issue}},0,true,hostToken),takePlanChange,wanted:()=>get().want,settings:()=>cfg(get()),current:()=>JSON.parse(get().payload)||{}};
 }

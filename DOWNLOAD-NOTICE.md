@@ -1,4 +1,4 @@
-# AgentLink 4.5.3 下载前须知 · Before you download
+# AgentLink 4.5.4 下载前须知 · Before you download
 
 > [!WARNING]
 > **仅限个人非商业使用。禁止一切与 Anthropic 相关的使用。**  
@@ -26,7 +26,9 @@
 
 ## 识别、误判与责任限制
 
-4.5.3 保留对可见模型别名、上游服务和回退路径的检查，并识别明确的 macOS 相关应用目录。macOS 为预览版，尚未通过实机联调。其他模型仍按现有接入条件使用。仅在聊天里提及某个名称或列出可选模型不会单独触发拦截。
+4.5.4 保留对可见模型别名、上游服务和回退路径的检查，并识别明确的 macOS 相关应用目录。macOS 为预览版，尚未通过实机联调。其他模型仍按现有接入条件使用。仅在聊天里提及某个名称或列出可选模型不会单独触发拦截。
+
+可选的 Codex 查额代理默认关闭。仅限本人批准的可信本机 HTTP 代理端口。端口留在本机并供同一用户各项目使用。代理能看到连接目标。更换或停用代理前，用 `codex-proxy off --approved` 关闭设置。
 
 请核对发行附件的 SHA-256。加载 `use-policy.cjs` 时发现内容变化、版本不符或缺失，官方入口会返回 `policy-integrity` 并停止当前操作。请保留个人数据，重新核对原始发行包。本地检查无法约束重写整个客户端的人。许可第三条同样适用于为受限用途改写或移除检查的行为。
 
@@ -44,7 +46,9 @@
 
 **Updates and network use.** Known Antigravity builds 1.6.4 and 1.6.5 are verified locally. Unrecognized builds may trigger an anonymous request to a fixed Google endpoint for the current platform manifest. Google can see the IP and platform. The request sends no local digests, project data, paths, account or conversation. No program is downloaded or installed. New Mac builds also require the official archive next to the executable. Windows Store Codex relocation is verified locally without changing the pairing.
 
-Version 4.5.3 checks visible model aliases, upstream providers, fallback routes and explicit macOS app paths. The macOS preview has not been tested on a real Mac. Mentioning a name in chat or listing an available model alone does not trigger a refusal. Other models remain subject to the normal requirements for each client.
+Version 4.5.4 checks visible model aliases, upstream providers, fallback routes and explicit macOS app paths. The macOS preview has not been tested on a real Mac. Mentioning a name in chat or listing an available model alone does not trigger a refusal. Other models remain subject to the normal requirements for each client.
+
+The optional Codex usage proxy is off by default. Only approve a trusted local HTTP proxy port. The port stays on the device and applies across your projects. The proxy can see connection destinations. Use `codex-proxy off --approved` before stopping or switching proxies.
 
 Compare the release asset with the SHA-256 on its download page. An absent, modified or mismatched `use-policy.cjs` file causes official entry points to stop the operation with `policy-integrity`. Preserve personal data and check the original package. A local check cannot detect every rewrite of a client. Section 3 also prohibits removing or evading checks to carry out or facilitate prohibited use.
 

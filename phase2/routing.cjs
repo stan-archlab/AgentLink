@@ -4,7 +4,7 @@ const fs=require('node:fs');
 
 // An offline consistency check for the official release, not a signature.
 // It cannot protect against a rewrite of this client or an opaque upstream.
-const expectedPolicy='QcxQhGEZf3iJjX0x+00iyM5h/3RtGYaIUgUFJ9LhX20=';
+const expectedPolicy='wVowDC3fRPsHyAeEwHZKJWzg+ldJV+NSYfUhiVi4OpY=';
 let loadedPolicy;
 function loadPolicy(){
   const code='policy-integrity';

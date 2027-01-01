@@ -1,4 +1,4 @@
-# AgentLink 4.5.3
+# AgentLink 4.5.4
 
 **简体中文** · [English](README.en.md)
 
@@ -13,7 +13,7 @@
 
 **Windows 本地试用版和 [macOS 预览版](#macos) 共用一个安装包。** 商业、组织使用和再分发需另行取得书面授权。一般商用授权不解除 Anthropic 禁令。软件包只含通用源码、说明和离线示例。每个人使用自己的账号和额度。
 
-**4.5.3 更新**　修复反重力 CLI 升级和 Windows 商店版 Codex 路径变化导致的查额失败。[NoClaude Code](NOCLAUDE.md) 继续约束只读访问、自动索引和第三方转交。可[从 4.5.2、4.5.1、4.5.0 或 4.4.1 升级](#update)。另见[独立查证](#independent-review)、[复核期限](#review-time)和[额度排障示例](#google-quota)。
+**4.5.4 更新**　桌面能查到额度、AgentLink 却超时时，可以[单独设置本机查额代理](#codex-proxy)，默认关闭。新增初始化、用量接口和网络错误提示。[NoClaude Code](NOCLAUDE.md) 继续约束只读访问、自动索引和第三方转交。可[从 4.5.3、4.5.2、4.5.1、4.5.0 或 4.4.1 升级](#update)。另见[独立查证](#independent-review)、[复核期限](#review-time)和[额度排障示例](#google-quota)。
 
 | 功能 | 反重力 | DeepSeek Harness |
 | --- | --- | --- |
@@ -31,9 +31,9 @@
 
 ### 开始前确认实际模型
 
-4.5.3 延续对 Claude 系列模型别名、第三方上游服务和回退模型的检查，并识别 macOS 上明确的相关应用路径。其他模型可按原有接入条件使用。聊天正文里提到 Claude、电脑上另装了相关应用或模型列表里出现该选项，都不会单独触发拦截。当前进程继承的宿主和路由环境变量可能触发判断，请核实自己的活动配置。
+4.5.4 延续对 Claude 系列模型别名、第三方上游服务和回退模型的检查，并识别 macOS 上明确的相关应用路径。其他模型可按原有接入条件使用。聊天正文里提到 Claude、电脑上另装了相关应用或模型列表里出现该选项，都不会单独触发拦截。当前进程继承的宿主和路由环境变量可能触发判断，请核实自己的活动配置。
 
-从 Releases 下载 `AgentLink-4.5.3.zip` 和 `AgentLink-4.5.3.zip.sha256` 到同一目录。Windows 用 `Get-FileHash -LiteralPath .\AgentLink-4.5.3.zip -Algorithm SHA256` 核对下载页摘要。macOS 用 `shasum -a 256 -c AgentLink-4.5.3.zip.sha256`，确认 ZIP 显示 `OK`。GitHub 自动生成的源码归档摘要不同。
+从 Releases 下载 `AgentLink-4.5.4.zip` 和 `AgentLink-4.5.4.zip.sha256` 到同一目录。Windows 用 `Get-FileHash -LiteralPath .\AgentLink-4.5.4.zip -Algorithm SHA256` 核对下载页摘要。macOS 用 `shasum -a 256 -c AgentLink-4.5.4.zip.sha256`，确认 ZIP 显示 `OK`。GitHub 自动生成的源码归档摘要不同。
 
 请使用同一版本的完整文件。安装器和已装组件加载 `use-policy.cjs` 时会核对文件内容。文件缺失、被替换或版本不匹配会返回 `policy-integrity`。请暂停操作，保留项目、配对和配置，核对发行包。下载新版不会自动更新已装的客户端、收发组件或插件。`status.version` 只表示当前客户端版本。安装器只面向全新安装，请勿混装或覆盖旧目录。
 
@@ -46,9 +46,9 @@ AgentLink 在本地检查明确的宿主与路由标识，例如 Claude Code 的
 反重力新会话、自动选模和部分转接可能不预先提供真实模型。程序可能放行未识别的路由。请先核实实际服务方，无法排除 Claude Code 参与时，停用该流程。若交题后才发现受限标识，拒收结果也无法撤回已经发出的内容或额度。出现 `anthropic-restricted` 请先停止派发，核对当前宿主和服务方，不要重发。误判时保留原配对和文件，确认符合许可后可继续使用。即使命中限制，你仍可取消任务、关闭自动分工、候选交付和静默唤醒，或停用桌面插件。
 
 <a id="update"></a>
-## 已安装 4.5.2、4.5.1、4.5.0 或 4.4.1 的用户如何更新
+## 已安装 4.5.3、4.5.2、4.5.1、4.5.0 或 4.4.1 的用户如何更新
 
-仅适用于使用官方 ZIP 安装、脚本未修改的 **4.5.2、4.5.1、4.5.0 或 4.4.1 公开版**。首次使用请跳到下方安装步骤。Windows 和 macOS 预览版用相同命令，需 Node.js 24。保留原解压目录、原有工具和 Codex 安装，把已校验的新版 ZIP 解压到另一个固定目录。
+仅适用于使用官方 ZIP 安装、脚本未修改的 **4.5.3、4.5.2、4.5.1、4.5.0 或 4.4.1 公开版**。首次使用请跳到下方安装步骤。Windows 和 macOS 预览版用相同命令，需 Node.js 24。保留原解压目录、原有工具和 Codex 安装，把已校验的新版 ZIP 解压到另一个固定目录。
 
 1. 先完成任务、取件和验收。更新期间暂停派单。若用反重力，请先在「自动化」关闭已有的 AgentLink 收发，等它停止。若启用了 DeepSeek 桌面插件，在旧版解压目录执行 `node --no-warnings phase2/desktop-setup.cjs --disable`，等插件卸载后退出 Harness。
 2. 在**新版解压目录**预检。它会检查安装版本、目录和占用情况。
@@ -64,9 +64,9 @@ node --no-warnings phase2/update.cjs --apply --acknowledge-notice
 node --no-warnings phase2/update.cjs --check
 ```
 
-4. 看到 `current` 后，重新载入 Codex 技能，只恢复此前启用的收发选项。若原来用了桌面插件，在新版目录按下文说明用 `--enable` 恢复。若使用反重力，请在原配对检查 `status`，确认 4.5.3 收发在线再派单。更新只替换程序和技能文件，在本机数据目录保留旧代码备份。配对、数据、权限和开关沿用原设置，任何项目的原件共享仍需本人另行批准。
+4. 看到 `current` 后，重新载入 Codex 技能，只恢复此前启用的收发选项。若原来用了桌面插件，在新版目录按下文说明用 `--enable` 恢复。若使用反重力，请在原配对检查 `status`，确认 4.5.4 收发在线再派单。更新只替换程序和技能文件，在本机数据目录保留旧代码备份。配对、数据、权限和开关沿用原设置，任何项目的原件共享仍需本人另行批准。
 
-遇到 `receiver-enabled`、`desktop-plugin` 或 `update-busy`，先查清正在运行的组件或任务。中断后保持停用，重新预检。若出现 `recovering` 为 `true` 且状态为 `ready`，可用上述更新命令从校验过的备份继续。若出现 `unrecognized-install`、`missing-original` 或 `recovery-changed`，保留现场、备份和原目录，先核对版本及变更，不强制覆盖。macOS 的上述流程尚无实机验证。若出现 `finish-previous-update`，先用原来的目标版本发行包完成中断的 4.5.0、4.5.1 或 4.5.2 更新。
+遇到 `receiver-enabled`、`desktop-plugin` 或 `update-busy`，先查清正在运行的组件或任务。中断后保持停用，重新预检。若出现 `recovering` 为 `true` 且状态为 `ready`，可用上述更新命令从校验过的备份继续。若出现 `unrecognized-install`、`missing-original` 或 `recovery-changed`，保留现场、备份和原目录，先核对版本及变更，不强制覆盖。macOS 的上述流程尚无实机验证。若出现 `finish-previous-update`，先用原来的目标版本发行包完成中断的 4.5.0、4.5.1、4.5.2 或 4.5.3 更新。
 
 若旧版更新已中断且原商店路径已消失，旧更新器可能报 `missing-original`。请保留原目录、备份及中断标记，先恢复旧安装或联系维护者，切勿手工删除标记或混装。新更新器遇写入错误会尝试只撤回本轮更改。若报 `manual-restore-required`，保持组件停用，保留备份并逐项核对，再恢复旧文件。没有一键降级功能。
 
@@ -298,6 +298,34 @@ $client = Join-Path $HOME '.codex\skills\agentlink\scripts\client.cjs'
 - 普通模式从首轮入队起共享 10 分钟总时限。仅在首轮和后续派发时，客户端确认发起的 Codex 原线程、项目与持续模式一致，才取消整场总时限。只读 [Codex 线程元数据](https://developers.openai.com/codex/app-server/)，请求不含对话轮次。中间关闭或无法核验就恢复原截止点，超时不发。输入“持续模式”几个字不会改变检测结果。
 - 持续模式仍保留每轮回信时限、单次批准、轮数上限、测试超时及额度保护。`timeoutMinutes` 默认 10，可设 1 到 120。队列 45 秒未处理会过期。反重力客户端一次等待 30 秒后可继续等同一任务。DeepSeek 单次模型调用另受 180 秒上限约束，不要重发。
 - `discussion` 的 `timeMode` 为 `standard` 或 `persistent`，`totalDeadline` 为总截止时间或 `null`。`limit=null` 表示无轮数上限，预览 `rounds=0` 表示停止。`autoReason` 可区分自主任务及其用途。
+
+<a id="codex-proxy"></a>
+## 桌面能查到 Codex 额度，AgentLink 却超时
+
+先用 `codex-proxy status` 查看设置。桌面与独立查额进程可能使用不同的网络入口。如果用户确实在使用可信的本机 HTTP 代理，可让用户确认端口后单独指定。默认关闭，不自动搜索或切换端口。
+
+在当前 Codex 项目聊天里选择对应平台的命令。把末尾的 `codex-proxy status` 换为 `codex-proxy 端口号 --approved` 即可设置。只填 1–65535 的十进制端口，不填网址、账号或凭据。用 `codex-proxy off --approved` 恢复默认。
+
+```powershell
+node --no-warnings "$HOME\.codex\skills\agentlink\scripts\client.cjs" codex-proxy status
+```
+
+```sh
+node --no-warnings "$HOME/.agents/skills/agentlink/scripts/client.cjs" codex-proxy status
+```
+
+设置保存在本机，对当前用户的所有项目生效。只有新启动的 Codex 查额子进程使用指定的 IPv4 回环 HTTPS 代理，直连例外仅保留本机回环。它需要支持 `--disable respect_system_proxy` 的 Codex CLI。不会更改系统代理、桌面应用、Google 查额、配对和派单权限。代理能看到连接的目标，停用或更换代理前请先关闭或更新此设置，避免端口被其他程序接管。
+
+等在途查询结束，再查一次 `quota`。用 `quota.codex.reason` 分辨故障。
+
+| 状态 | 检查方向 |
+| --- | --- |
+| `codex-init-timeout` | 本机查额进程未按时完成初始化 |
+| `codex-usage-timeout` | 握手已完成，用量接口未按时响应 |
+| `codex-network-error` | 请求发送失败，核对网络和所选代理是否可用 |
+| `codex-proxy-invalid` | 本机端口设置无效，关闭或重新设置 |
+
+检查两端的 `reading`、`checked`、有效窗口和暂停状态，再用 `decide deliver doc` 只做预检。失败不会解除 2% 暂停或延长 90 秒有效期。不要重发旧任务。
 
 ## 额度、账户和数据去向
 

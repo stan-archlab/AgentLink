@@ -31,14 +31,14 @@ async function fallback(s,source,key,input,prior,t){
       try{t.alert?.(notices);}catch{}
     }
   }
-  const sample=await t.quota([source]);
+  const sample=await t.quota([source],s.meter.codexProxy);
   meter(sample);
   check(allowed(),'wake-required');
   const {job,id}=s.direct(source,key,input,prior,sample.origins?.get(source));
   if(job){
     await require('./worker.cjs').dispatchCli(s,t,job,allowed);
     if(s.read(source,id).postState==='waiting'){
-      const after=await t.quota([]).catch(()=>null)||{};
+      const after=await t.quota([],s.meter.codexProxy).catch(()=>null)||{};
       meter(after);s.saveAfter(id,after);
     }
   }

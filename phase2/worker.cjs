@@ -48,7 +48,7 @@ function alert(t,changes){
 async function refresh(s,t,tasks,dispatching,sources,hostToken){
   const wantNews=s.meter.xDue()&&typeof t.xNews==='function'&&!newsPending.has(s);
   const feed=wantNews?Promise.resolve().then(()=>t.xNews()).catch(()=>null):null;
-  const sample=await Promise.resolve().then(()=>t.quota(sources)).catch(()=>null)||{};
+  const sample=await Promise.resolve().then(()=>t.quota(sources,s.meter.codexProxy)).catch(()=>null)||{};
   // An explicit usage query can wait for both sources. A task never waits for
   // a public feed before applying account limits or starting the next dispatch.
   if(feed&&dispatching){
@@ -201,7 +201,7 @@ async function tick(s,t,settle=0,inFlight=null){
       else tasks.push(notify(s,t,j));
     }
   }else if(hostToken){
-    const sample=await Promise.resolve().then(()=>t.account()).catch(()=>null);
+    const sample=await Promise.resolve().then(()=>t.account(s.meter.codexProxy)).catch(()=>null);
     s.pulse();
     alert(t,s.meter.recordWorker({codex:sample?.codex??null,issues:{codex:sample?.issue}},hostToken,true));
   }
@@ -217,7 +217,7 @@ async function main(){
   const config=require('./pair.json');
   const t=createTransport(config);
   t.quota=require('./readers.cjs').readers(config);
-  t.account=()=>require('./readers.cjs').readCodex(config);
+  t.account=getProxy=>require('./readers.cjs').readCodex(config,[],true,getProxy);
   t.cli=require('./ag-cli.cjs').transport(config);
   t.alert=require('./alert.cjs').desktop;
   t.xNews=require('./x-news.cjs').request;
