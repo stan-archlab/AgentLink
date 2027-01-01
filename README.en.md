@@ -1,4 +1,4 @@
-# AgentLink 4.5.3
+# AgentLink 4.5.4
 
 [简体中文](README.md) · **English**
 
@@ -11,7 +11,7 @@
 
 Ask Codex to get a second opinion from Google Antigravity or DeepSeek Harness. Each Codex conversation gets its own pairing, even when two conversations share a project. You keep working in the original apps.
 
-**New in 4.5.3** — Quota checks recover after supported Antigravity CLI and Codex Store updates. The [NoClaude Code policy](NOCLAUDE.md) covers read-only access, automatic indexing and third-party handoffs. The shared Windows and macOS preview package [updates 4.5.2, 4.5.1, 4.5.0 and 4.4.1](#update). See [independent review](#independent-review), [review deadlines](#review-time) and [Google quota diagnostics](#google-quota).
+**New in 4.5.4** — If the desktop shows usage but AgentLink times out, you can [configure a local proxy for Codex usage checks](#codex-proxy). It is off by default. New diagnostics distinguish startup, usage and network failures. The [NoClaude Code policy](NOCLAUDE.md) covers read-only access, automatic indexing and third-party handoffs. The shared Windows and macOS preview package [updates 4.5.3, 4.5.2, 4.5.1, 4.5.0 and 4.4.1](#update). See [independent review](#independent-review), [review deadlines](#review-time) and [Google quota diagnostics](#google-quota).
 
 > “Ask Antigravity to review these two options once. Send only this sanitized summary.”
 >
@@ -31,9 +31,9 @@ Ask Codex to get a second opinion from Google Antigravity or DeepSeek Harness. E
 | Quota protection | Subscription windows | Wallet balances have no percentage cutoff |
 
 <a id="update"></a>
-## Update an existing 4.5.2, 4.5.1, 4.5.0 or 4.4.1 installation
+## Update an existing 4.5.3, 4.5.2, 4.5.1, 4.5.0 or 4.4.1 installation
 
-This updater accepts an **unmodified public 4.5.2, 4.5.1, 4.5.0 or 4.4.1 installation from the official ZIP**. New users can skip to Install. Windows and the macOS preview share the commands below and require Node.js 24. Keep the original extracted folder, tools and Codex installation. Verify the new ZIP as described under Install and extract it into a separate permanent folder.
+This updater accepts an **unmodified public 4.5.3, 4.5.2, 4.5.1, 4.5.0 or 4.4.1 installation from the official ZIP**. New users can skip to Install. Windows and the macOS preview share the commands below and require Node.js 24. Keep the original extracted folder, tools and Codex installation. Verify the new ZIP as described under Install and extract it into a separate permanent folder.
 
 1. Finish pending jobs, collect results and resolve outstanding reviews. Pause dispatch during the update. If you use Antigravity, switch off the existing AgentLink receiver in Automations and wait for it to stop. If you enabled the DeepSeek desktop plugin, run `node --no-warnings phase2/desktop-setup.cjs --disable` from the old folder. Wait for the plugin to unload and quit Harness.
 2. Run the preflight from the **new** folder to check the installed version, paths and busy state.
@@ -49,9 +49,9 @@ node --no-warnings phase2/update.cjs --apply --acknowledge-notice
 node --no-warnings phase2/update.cjs --check
 ```
 
-4. Once the status is `current`, reload the Codex skill and restore only the options you previously enabled. For the desktop plugin, follow the `--enable` instructions below from the new folder. If you use Antigravity, verify that `status` shows the 4.5.3 receiver online with the original pairing before dispatch. The updater backs up old program files in the local data folder. It preserves data, pairings and opt-ins. Each project still requires separate approval to share records.
+4. Once the status is `current`, reload the Codex skill and restore only the options you previously enabled. For the desktop plugin, follow the `--enable` instructions below from the new folder. If you use Antigravity, verify that `status` shows the 4.5.4 receiver online with the original pairing before dispatch. The updater backs up old program files in the local data folder. It preserves data, pairings and opt-ins. Each project still requires separate approval to share records.
 
-For `receiver-enabled`, `desktop-plugin` or `update-busy`, check the component or pending job first. After an interruption, keep integrations off and run the preflight again. If `recovering` is `true` and the status is `ready`, run the same update command to resume after backup verification. For `unrecognized-install`, `missing-original` or `recovery-changed`, retain the installation and backups and investigate the difference before proceeding. There is no force option. This flow has not been tested on a real Mac. If you see `finish-previous-update`, finish the interrupted 4.5.0, 4.5.1 or 4.5.2 update with its original package first.
+For `receiver-enabled`, `desktop-plugin` or `update-busy`, check the component or pending job first. After an interruption, keep integrations off and run the preflight again. If `recovering` is `true` and the status is `ready`, run the same update command to resume after backup verification. For `unrecognized-install`, `missing-original` or `recovery-changed`, retain the installation and backups and investigate the difference before proceeding. There is no force option. This flow has not been tested on a real Mac. If you see `finish-previous-update`, finish the interrupted 4.5.0, 4.5.1, 4.5.2 or 4.5.3 update with its original package first.
 
 If a previous upgrade was interrupted and the old Store path disappeared, its updater may report `missing-original`. Keep the original installation, backups and pending marker. Restore the original installation or contact the maintainer before proceeding. Never delete the marker or mix releases. On a write failure the new updater attempts to undo just the changes made during that run. For `manual-restore-required`, leave integrations off, retain the backup and verify the affected files before restoring them. There is no one-click downgrade.
 
@@ -75,7 +75,7 @@ If a previous upgrade was interrupted and the old Store path disappeared, its up
 
 Use a fresh installation with Node.js 24, a signed-in [Codex](https://openai.com/codex/) and at least one configured target. Use a permanent local folder without symlinks. Keep your existing configuration if setup reports a conflict. This installer does not upgrade an older installation. Keep each release together.
 
-Download `AgentLink-4.5.3.zip` and `AgentLink-4.5.3.zip.sha256` from **Releases**. The automatic source archives on GitHub have different checksums. Verify the ZIP before extracting it. Run the setup commands from the extracted folder containing `phase2`.
+Download `AgentLink-4.5.4.zip` and `AgentLink-4.5.4.zip.sha256` from **Releases**. The automatic source archives on GitHub have different checksums. Verify the ZIP before extracting it. Run the setup commands from the extracted folder containing `phase2`.
 
 For [Antigravity](https://antigravity.google/download/), install the desktop app and the [official CLI](https://antigravity.google/docs/cli/reference/) and sign in. AgentLink verifies `agy 1.6.4`, `1.6.5` and eligible newer builds using SHA-512 for Google quota checks and CLI project access. Third-party executables are not bundled. Check that `tools.googleCli` says `verified`. If the file is missing or fails verification, stop and check your installation.
 
@@ -86,7 +86,7 @@ For [Antigravity](https://antigravity.google/download/), install the desktop app
 In PowerShell, compare the hash below with the SHA-256 on the release page.
 
 ~~~powershell
-Get-FileHash -LiteralPath .\AgentLink-4.5.3.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\AgentLink-4.5.4.zip -Algorithm SHA256
 ~~~
 
 After extraction, place the verified Windows CLI at `work\agentlink-tools\agy.exe` inside the release directory if using Antigravity. For a Microsoft Store installation of Codex, run the following preflight.
@@ -115,7 +115,7 @@ The skill goes in `~/.codex/skills/agentlink`. Local state goes in `~/Documents/
 Verify the download in Terminal.
 
 ~~~sh
-shasum -a 256 -c AgentLink-4.5.3.zip.sha256
+shasum -a 256 -c AgentLink-4.5.4.zip.sha256
 ~~~
 
 Look for `OK`. For Google, the installer checks `work/agentlink-tools/agy` first, then `~/.local/bin/agy`. Both Apple silicon and Intel CLI builds have been checked. Only the Apple silicon Harness package layout has been inspected.
@@ -207,6 +207,34 @@ For a valid final draft received before research ends, review closes at the late
 - Opening, rereading or restarting never renews the deadline. The extra time covers local verification of that draft only. Late replies and existing 4.5.0 jobs get no extra time. At expiry, only rejection remains available under the original safeguards.
 - The desktop receiver allows up to 35 seconds to complete the model check after seeing a reply. `model-check-timeout` ends the study and releases its work item. Inspect the original job without resending it.
 - `study-check` verifies all approved files. For code, patch and test deliveries, check concurrent edits before integration and run regression tests afterward. Recording adoption then permits local changes to source files while rechecking other evidence, approvals, ownership and time.
+
+<a id="codex-proxy"></a>
+## Codex shows usage but AgentLink times out
+
+Start with `codex-proxy status`. The desktop app and the standalone usage reader can take different network routes. If you already use a trusted local HTTP proxy, confirm its port before opting in. This option is off by default. AgentLink never scans for ports or switches proxies automatically.
+
+In a Codex project chat, use the command for your platform. To opt in, replace the final `codex-proxy status` with `codex-proxy PORT --approved`. Substitute a decimal port from 1 to 65535. Do not supply a URL, account or credentials. To restore the default, use `codex-proxy off --approved`.
+
+```powershell
+node --no-warnings "$HOME\.codex\skills\agentlink\scripts\client.cjs" codex-proxy status
+```
+
+```sh
+node --no-warnings "$HOME/.agents/skills/agentlink/scripts/client.cjs" codex-proxy status
+```
+
+The port stays on this machine and applies across projects for the current user. Only newly started Codex usage readers set their HTTPS proxy to that IPv4 loopback port. Only loopback destinations remain on the bypass list. This requires a Codex CLI that supports `--disable respect_system_proxy`. System settings, desktop apps, Google usage, pairings and dispatch permissions stay unchanged. The proxy can see connection destinations. Turn the option off or update it before stopping or switching proxies so another program cannot take over the port.
+
+Let any pending check finish, then run `quota` once. Inspect `quota.codex.reason` to narrow down the cause.
+
+| Result | What to check |
+| --- | --- |
+| `codex-init-timeout` | The local reader did not initialize in time. |
+| `codex-usage-timeout` | Initialization succeeded but the usage call did not finish in time. |
+| `codex-network-error` | The request could not be sent. Check connectivity and the chosen proxy. |
+| `codex-proxy-invalid` | Turn off or correct the invalid local setting. |
+
+Check both providers' `reading`, `checked`, active windows and pause state. Use `decide deliver doc` for a dry run. A failure cannot lift the 2% hold or extend the 90-second freshness limit. Do not resubmit old jobs.
 
 ## Quotas and privacy
 
